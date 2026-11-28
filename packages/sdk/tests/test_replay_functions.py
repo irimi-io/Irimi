@@ -18,11 +18,13 @@ Step = tuple[str, str]
 APP_SOURCE = Template("""
 import asyncio
 import inspect
+import threading
 from dataclasses import dataclass
 
 import irimi
 
 executions = []
+is_failing = False
 
 
 @dataclass
@@ -34,6 +36,8 @@ class Row:
 @irimi.function(write=True, fake={"row_id": 0})
 $define save(session, title):
     executions.append("save")
+    if is_failing:
+        raise RuntimeError("the database is down")
     return Row(1, title)
 
 
@@ -43,9 +47,17 @@ $define archive(title):
     return f"archived {title}"
 
 
+@irimi.function(write=True, fake=None)
+$define erase(title):
+    executions.append("erase")
+    return f"erased {title}"
+
+
 @irimi.function(read=True)
 $define load(title):
     executions.append("load")
+    if is_failing:
+        raise RuntimeError("the database is down")
     return Row(2, title)
 
 
@@ -59,7 +71,9 @@ $define handle(title):
 STEPS = {
     "save": lambda title: save(None, title),
     "save_in_session": lambda title: save(object(), title),
+    "save_in_locked_session": lambda title: save(threading.Lock(), title),
     "archive": archive,
+    "erase": erase,
     "load": load,
     "handle": handle,
 }
@@ -215,15 +229,16 @@ def test_a_write_the_recording_never_made_returns_its_fake(
     assert save["output"] == {"row_id": 0}
 
 
+@pytest.mark.parametrize("function", ["archive", "erase"], ids=["no fake", "fake=None"])
 def test_a_new_write_without_a_fake_returns_none(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_store: Any, recorded_events: TakeEvents, app: App, function: str
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [], [("archive", "a")])
-    archive = replayed.ends["archive"]
+    replayed = record_and_replay(fake_store, recorded_events, app, [], [(function, "a")])
+    write = replayed.ends[function]
 
     assert (replayed.returned, replayed.executions) == ("[None]", [])
-    assert (archive["answered"], archive["flags"]) == ("faked", ["new_write"])
-    assert archive["output"] is None
+    assert (write["answered"], write["flags"]) == ("faked", ["new_write"])
+    assert write["output"] is None
 
 
 def test_a_read_with_no_match_runs_live(
@@ -264,12 +279,17 @@ def test_a_session_argument_is_ignored_when_matching(
     fake_store: Any, recorded_events: TakeEvents, app: App
 ) -> None:
     replayed = record_and_replay(
-        fake_store, recorded_events, app, [("save_in_session", "a")], [("save_in_session", "a")]
+        fake_store,
+        recorded_events,
+        app,
+        [("save_in_session", "a")],
+        [("save_in_locked_session", "a")],
     )
     save = replayed.ends["save"]
 
     assert (replayed.returned, replayed.executions) == ("[Row(row_id=1, title='a')]", [])
     assert (save["answered"], save["matched"]["rule"]) == ("recorded", "same request")
+    assert "changed" not in save
 
 
 @pytest.mark.parametrize(
@@ -297,3 +317,33 @@ def test_a_recorded_value_that_cannot_be_rebuilt_fakes_a_write_and_runs_a_read(
 
     assert (replayed.returned, replayed.executions) == (returned, executions)
     assert (end["answered"], end["flags"]) == (answered, ["recorded_value_unservable"])
+
+
+@pytest.mark.parametrize(
+    ("step", "returned", "executions", "answered"),
+    [
+        (("save", "a"), "[{'row_id': 0}]", [], "faked"),
+        (("load", "a"), "[Row(row_id=2, title='a')]", ["load"], "live"),
+    ],
+    ids=["write", "read"],
+)
+def test_a_recorded_call_that_raised_fakes_a_write_and_runs_a_read(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    app: App,
+    monkeypatch: pytest.MonkeyPatch,
+    step: Step,
+    returned: str,
+    executions: list[str],
+    answered: str,
+) -> None:
+    monkeypatch.setattr(app.module, "is_failing", True)
+    with pytest.raises(RuntimeError, match="the database is down"):
+        app.module.run([step])
+
+    replayed = replay(fake_store, app, recorded_events(), [step])
+    end = replayed.ends[step[0]]
+
+    assert (replayed.returned, replayed.executions) == (returned, executions)
+    assert (end["status"], end["answered"]) == ("ok", answered)
+    assert (end["matched"]["rule"], end["flags"]) == ("same request", ["recorded_value_unservable"])
