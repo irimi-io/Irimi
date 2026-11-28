@@ -10,6 +10,8 @@ from irimi._credential_headers import replace_credential_values
 from irimi._errors import describe_error
 from irimi._llm_providers import recognise_llm_call
 from irimi._recording import Payload
+from irimi._replay_decisions import Decision
+from irimi._replay_fields import describe_decision
 from irimi._url_credentials import remove_userinfo
 from irimi._wire import Flag, JsonValue, field_names, write_flags
 
@@ -82,22 +84,31 @@ def describe_request(call: OutboundCall, is_attached: bool) -> Payload:
     return Payload(_add_flags(fields, flags), size)
 
 
-def describe_outcome(outcome: CallOutcome, is_attached: bool) -> Payload:
+def describe_outcome(outcome: CallOutcome, is_attached: bool, decision: Decision | None) -> Payload:
     status = (
         describe_error(outcome.error)
         if outcome.error is not None
         else Payload({field_names.STATUS: "ok"}, 0)
     )
-    fields: dict[str, JsonValue] = {**status.fields, field_names.ANSWERED: "live"}
+    fields: dict[str, JsonValue] = {**status.fields, **_describe_answer(decision)}
+    flags: list[Flag] = []
     size = status.approximate_size
     if outcome.response is not None:
         recorded_body = outcome.body if is_attached else None
         is_whole = outcome.was_read_to_end or _was_closed_after_an_event(outcome, recorded_body)
         response = _describe_response(outcome.response, recorded_body, is_whole)
         fields[field_names.RESPONSE] = dict(response.fields)
-        fields = _add_flags(fields, _name_response_body_flags(recorded_body, is_whole))
+        flags = _name_response_body_flags(recorded_body, is_whole)
         size += response.approximate_size
-    return Payload(fields, size)
+    if decision is not None:
+        flags = [*flags, *decision.flags]
+    return Payload(_add_flags(fields, flags), size)
+
+
+def _describe_answer(decision: Decision | None) -> dict[str, JsonValue]:
+    if decision is None:
+        return {field_names.ANSWERED: "live"}
+    return describe_decision(decision)
 
 
 def _was_closed_after_an_event(outcome: CallOutcome, body: CopiedBody | None) -> bool:
