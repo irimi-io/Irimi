@@ -73,6 +73,7 @@ class Sdk:
         self._first_arguments: InitArguments | None = None
         self._first_result = NORMAL_RUN
         self._workflow_import_paths: dict[str, str] = {}
+        self._registered_workflows: set[str] = set()
         self._drops = DropTally()
 
     def init(
@@ -125,11 +126,16 @@ class Sdk:
 
     def register_workflow(self, name: str, import_path: str) -> None:
         with self._lock:
+            self._registered_workflows.add(import_path)
             registered_path = self._workflow_import_paths.setdefault(name, import_path)
         if registered_path != import_path:
             logger.warning(
                 "two irimi workflows are named %r: %s and %s", name, registered_path, import_path
             )
+
+    def is_registered_workflow(self, import_path: str) -> bool:
+        with self._lock:
+            return import_path in self._registered_workflows
 
     def report_failure(self, action: str) -> None:
         self._drops.record(1, f"irimi failed to {action}; the app is unaffected", True)

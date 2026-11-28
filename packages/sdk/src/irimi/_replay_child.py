@@ -34,18 +34,22 @@ def main(environment_variables: Mapping[str, str], working_directory: Path) -> i
         workflow_call = _prepare_workflow_call(recorded_run.root)
     except ReplayRefusal as refusal:
         return _fail(str(refusal))
+    runs_started_before_the_call = len(_read_started_runs())
     try:
         _call_workflow(workflow_call)
-    finally:
-        is_recorded = flush()
-    if not is_recorded:
+    except BaseException:
+        if not flush():
+            return _fail(LOST_RECORDING)
+        raise
+    if not flush():
         return _fail(LOST_RECORDING)
-    new_run = _find_new_run()
-    if new_run is None:
+    runs_started_by_the_call = _read_started_runs()[runs_started_before_the_call:]
+    if not runs_started_by_the_call:
         return _fail(
             f"{workflow_call.import_path} is no longer an irimi workflow, "
             "so the replay recorded no run"
         )
+    new_run = runs_started_by_the_call[0]
     print(f"replayed {recorded_run.trace_id} as {new_run}")
     print(f"irimi runs {new_run} shows it")
     return 0
@@ -54,6 +58,11 @@ def main(environment_variables: Mapping[str, str], working_directory: Path) -> i
 def _prepare_workflow_call(root: StartEvent) -> WorkflowCall:
     import_path = _read_import_path(root.fields.get(field_names.STARTED_BY))
     workflow = _find_workflow(import_path)
+    if not SDK.is_registered_workflow(import_path):
+        raise ReplayRefusal(
+            f"{import_path} is no longer an irimi workflow; "
+            "mark it with @irimi.workflow to replay it"
+        )
     arguments, keyword_arguments = _rebuild_input(root.fields.get(field_names.INPUT))
     return WorkflowCall(import_path, workflow, arguments, keyword_arguments)
 
@@ -113,11 +122,9 @@ def _call_workflow(workflow_call: WorkflowCall) -> None:
         print(f"the workflow raised {type(error).__name__}: {error}", file=sys.stderr)
 
 
-def _find_new_run() -> str | None:
+def _read_started_runs() -> list[str]:
     replay = SDK.recording.replay if SDK.recording is not None else None
-    if replay is None or not replay.started_runs:
-        return None
-    return replay.started_runs[0]
+    return replay.started_runs if replay is not None else []
 
 
 def _fail(sentence: str) -> int:

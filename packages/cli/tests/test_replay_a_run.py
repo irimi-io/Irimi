@@ -16,6 +16,8 @@ UPSTREAM = os.environ["UPSTREAM_URL"]
 
 @irimi.function(write=True)
 def record_refund(ticket_id, note):
+    with open("refunds.txt", "a") as refunds:
+        refunds.write(ticket_id + " " + note + "\\n")
     return {{"row_id": 9917}}
 
 @irimi.workflow
@@ -24,6 +26,15 @@ def handle_ticket(ticket):
     httpx2.post(UPSTREAM + "/v1/refunds", json={{"charge": charge["id"]}})
     record_refund(ticket["id"], "{note}")
     return "{result}"
+"""
+UNDECORATED_APP = """
+from pathlib import Path
+import irimi
+
+irimi.init()
+
+def handle_ticket(ticket):
+    Path("handled").write_text(ticket["id"])
 """
 HANDLE_A_TICKET = "handle_ticket({'id': 'T-1042'})"
 NOTHING_LISTENS_HERE = "http://127.0.0.1:1"
@@ -71,6 +82,7 @@ def test_a_recorded_run_is_replayed_against_changed_code_without_sending_its_wri
     record(local_store_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
     run_id = newest_run_id(local_store_url, run_irimi)
     requests_when_recorded = len(upstream.requests)
+    refunds_when_recorded = (tmp_path / "refunds.txt").read_text()
     write_app(tmp_path, note="v2", result="Refund issued again")
 
     replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
@@ -80,6 +92,8 @@ def test_a_recorded_run_is_replayed_against_changed_code_without_sending_its_wri
     assert (replayed.returncode, replayed.stderr) == (0, "")
     assert requests_when_recorded == 2
     assert len(upstream.requests) == requests_when_recorded
+    assert refunds_when_recorded == "T-1042 v1\n"
+    assert (tmp_path / "refunds.txt").read_text() == refunds_when_recorded
     assert replay_id != run_id
     assert root_call["mode"] == "shadow"
     assert root_call["replay"] == {"source_run": run_id}
@@ -155,6 +169,24 @@ def test_a_workflow_recorded_in_a_script_run_directly_is_refused(
     assert replayed.returncode == 1
     assert "module that can be imported" in replayed.stderr
     assert newest_run_id(local_store_url, run_irimi) == run_id
+
+
+def test_a_function_that_is_no_longer_a_workflow_is_refused_before_it_runs(
+    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    write_app(tmp_path, note="v1", result="Refund issued")
+    record(local_store_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
+    run_id = newest_run_id(local_store_url, run_irimi)
+    (tmp_path / "ticket_app.py").write_text(UNDECORATED_APP)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+
+    assert replayed.returncode == 1
+    assert replayed.stderr.splitlines() == [
+        "ticket_app:handle_ticket is no longer an irimi workflow; "
+        "mark it with @irimi.workflow to replay it"
+    ]
+    assert not (tmp_path / "handled").exists()
 
 
 def test_replay_without_a_store_address_is_a_usage_error(run_irimi: Any) -> None:
