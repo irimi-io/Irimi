@@ -110,6 +110,27 @@ def send_unreadable_request(is_async):
         http_library.request("POST", os.environ["UPSTREAM_URL"] + "/x", body=UnreadableBody())
     )
 """,
+    "aiohttp": """
+async def send_async(call):
+    method, path, content = call
+    async with http_library.ClientSession() as session:
+        address = os.environ["UPSTREAM_URL"] + path
+        async with session.request(method, address, data=content) as response:
+            return [response.status, await response.text()]
+
+class UnreadablePayload(http_library.BytesPayload):
+    async def as_bytes(self, encoding="utf-8", errors="strict"):
+        raise OSError("unreadable")
+
+def send_unreadable_request(is_async):
+    return asyncio.run(send_unreadable_request_async())
+
+async def send_unreadable_request_async():
+    async with http_library.ClientSession() as session:
+        address = os.environ["UPSTREAM_URL"] + "/x"
+        async with session.post(address, data=UnreadablePayload(b"")) as response:
+            return [response.status, await response.text()]
+""",
 }
 SENDERS["httpx2"] = SENDERS["httpx"]
 
@@ -303,10 +324,16 @@ CLIENTS = (
     Client("httpx2", "async"),
     Client("requests", "sync"),
     Client("urllib3", "sync"),
+    Client("aiohttp", "async"),
 )
+ASYNC_CLIENTS = tuple(client for client in CLIENTS if client.mode == "async")
 
 
-@pytest.fixture(params=CLIENTS, ids=lambda client: f"{client.library}-{client.mode}")
+def name_client(client: Client) -> str:
+    return f"{client.library}-{client.mode}"
+
+
+@pytest.fixture(params=CLIENTS, ids=name_client)
 def client(request: pytest.FixtureRequest) -> Client:
     chosen: Client = request.param
     return chosen
@@ -550,27 +577,72 @@ def test_a_503_urllib3_retried_replays_to_the_answer_of_the_retry(
     assert new_requests == 0
 
 
+MOVED: Call = ("GET", "/v1/stock", None)
+
+
+def store_a_recorded_redirect(
+    store: Any, recorded_events: TakeEvents, upstream: Any, client: Client
+) -> str:
+    upstream.set_answer("/v2/stock", **json_answer({"n": 2}))
+    redirect = {"status": 307, "headers": [("Location", "/v2/stock")], "chunks": [b""]}
+    return store_recorded_calls(store, recorded_events, upstream, client, ((MOVED, redirect),))
+
+
 @pytest.mark.parametrize(
     "client",
-    [Client("requests", "sync"), Client("urllib3", "sync")],
-    ids=["requests", "urllib3"],
+    [Client("requests", "sync"), Client("urllib3", "sync"), Client("aiohttp", "async")],
+    ids=name_client,
 )
 def test_a_recorded_redirect_replays_to_the_final_response(
     fake_store: Any, recorded_events: TakeEvents, upstream: Any, client: Client, monkeypatch: Any
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
-    moved: Call = ("GET", "/v1/stock", None)
-    upstream.set_answer("/v2/stock", **json_answer({"n": 2}))
-    redirect = {"status": 307, "headers": [("Location", "/v2/stock")], "chunks": [b""]}
-    run_id = store_recorded_calls(
-        fake_store, recorded_events, upstream, client, ((moved, redirect),)
-    )
+    run_id = store_a_recorded_redirect(fake_store, recorded_events, upstream, client)
 
-    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (moved,))
+    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (MOVED,))
 
     assert answers == [[200, '{"n": 2}']]
     assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
     assert new_requests == 0
+
+
+DESCRIBE_A_FOLLOWED_AIOHTTP_RESPONSE = """
+async def follow_redirect():
+    async with http_library.ClientSession() as session:
+        async with session.get(os.environ["UPSTREAM_URL"] + "/v1/stock") as response:
+            return {
+                "url": str(response.url),
+                "request": str(response.request_info.url),
+                "history": [[moved.status, str(moved.url)] for moved in response.history],
+            }
+
+@irimi.workflow
+def describe_followed_response():
+    return asyncio.run(follow_redirect())
+
+print(json.dumps(describe_followed_response()))
+"""
+
+
+def test_a_served_aiohttp_response_carries_its_url_request_and_history(
+    fake_store: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    client = Client("aiohttp", "async")
+    run_id = store_a_recorded_redirect(fake_store, recorded_events, upstream, client)
+    requests_before = len(upstream.requests)
+
+    completed = run_shadow_script(
+        fake_store, run_id, DESCRIBE_A_FOLLOWED_AIOHTTP_RESPONSE, client.library
+    )
+
+    assert completed.stderr == ""
+    assert len(upstream.requests) == requests_before
+    assert json.loads(completed.stdout) == {
+        "url": f"{upstream.url}/v2/stock",
+        "request": f"{upstream.url}/v2/stock",
+        "history": [[307, f"{upstream.url}/v1/stock"]],
+    }
 
 
 class ConnectionCounter(socketserver.TCPServer):
@@ -669,15 +741,78 @@ def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
     assert new_requests == 0
 
 
+READ_COMPRESSED_THROUGH_AIOHTTP = """
+async def read_compressed():
+    async with http_library.ClientSession({session_options}) as session:
+        address = os.environ["UPSTREAM_URL"] + "/compressed"
+        async with session.get(address{request_options}) as response:
+            return await response.read()
+
+@irimi.workflow
+def replay_compressed_read():
+    return asyncio.run(read_compressed())
+
+print(replay_compressed_read().hex())
+"""
+
+
+@pytest.mark.parametrize(
+    ("session_options", "request_options", "is_decompressed"),
+    [
+        ("", "", True),
+        ("auto_decompress=False", "", False),
+        ("", ", auto_decompress=False", False),
+    ],
+    ids=["by default", "turned off for the session", "turned off for the request"],
+)
+def test_aiohttp_decompresses_a_compressed_recording_only_when_it_auto_decompresses(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    session_options: str,
+    request_options: str,
+    is_decompressed: bool,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    zipped = gzip.compress(b'{"zipped": true}')
+    gzip_answer = {
+        "headers": [("Content-Type", "application/json"), ("Content-Encoding", "gzip")],
+        "chunks": [zipped],
+    }
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        Client("httpx", "async"),
+        ((("GET", "/compressed", None), gzip_answer),),
+    )
+    requests_before = len(upstream.requests)
+
+    completed = run_shadow_script(
+        fake_store,
+        run_id,
+        READ_COMPRESSED_THROUGH_AIOHTTP.format(
+            session_options=session_options, request_options=request_options
+        ),
+        "aiohttp",
+    )
+
+    assert completed.stderr == ""
+    content = bytes.fromhex(completed.stdout)
+    assert content == (b'{"zipped": true}' if is_decompressed else zipped)
+    assert len(upstream.requests) == requests_before
+
+
+@pytest.mark.parametrize("client", ASYNC_CLIENTS, ids=name_client)
 def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
     fake_store: Any,
     recorded_events: TakeEvents,
     upstream: Any,
-    http_library: Any,
+    client: Client,
     monkeypatch: Any,
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
-    client = Client(http_library.__name__, "async")
     read: Call = ("GET", "/ticket", None)
     run_id = store_recorded_calls(
         fake_store,

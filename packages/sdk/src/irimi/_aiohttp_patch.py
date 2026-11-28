@@ -7,6 +7,12 @@ from collections.abc import Awaitable, Callable
 from types import ModuleType
 from typing import Any
 
+from irimi._aiohttp_serving import (
+    ServedRequest,
+    ServingParts,
+    find_serving_parts,
+    serve_response,
+)
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import Headers, OutboundCall, OutboundResponse
 from irimi._response_recording import ResponseRecording, end_without_response
@@ -32,6 +38,7 @@ READS_OF_BYTES = ("read", "readany", "readexactly", "readline", "readuntil")
 OWN_SLOTS = ("inner_reader", "recording")
 
 Middleware = Callable[[Any, Callable[[Any], Awaitable[Any]]], Awaitable[Any]]
+BuildsMiddleware = Callable[[bool], Middleware]
 
 
 class _BodyRecording:
@@ -84,50 +91,82 @@ def patch_aiohttp(library: ModuleType, interception: Interception) -> bool:
     reader_class = _build_recording_reader(library)
     if reader_class is None:
         return False
-    record_call = _build_recording_middleware(library, interception, reader_class)
-    library.ClientSession._request = _wrap_request(send_request, interception, record_call)
+    serving_parts = find_serving_parts(library)
+    if serving_parts is None and interception.is_shadow:
+        return False
+    build_middleware = _build_recording_middleware(
+        library, interception, reader_class, serving_parts
+    )
+    library.ClientSession._request = _wrap_request(send_request, interception, build_middleware)
     library.ClientResponse.close = _wrap_close(close_response, interception, reader_class)
     library.ClientResponse.release = _wrap_close(release_response, interception, reader_class)
     return True
 
 
 def _wrap_request(
-    send_request: Callable[..., Awaitable[Any]], interception: Interception, record_call: Middleware
+    send_request: Callable[..., Awaitable[Any]],
+    interception: Interception,
+    build_middleware: BuildsMiddleware,
 ) -> Callable[..., Awaitable[Any]]:
     @functools.wraps(send_request)
     async def _request(session: Any, *arguments: Any, **options: Any) -> Any:
-        recorded_options = _add_middleware(session, options, record_call, interception)
+        recorded_options = _add_middleware(session, options, build_middleware, interception)
         return await send_request(session, *arguments, **recorded_options)
 
     return _request
 
 
 def _add_middleware(
-    session: Any, options: dict[str, Any], record_call: Middleware, interception: Interception
+    session: Any,
+    options: dict[str, Any],
+    build_middleware: BuildsMiddleware,
+    interception: Interception,
 ) -> dict[str, Any]:
     try:
         given_middlewares = options.get("middlewares")
         middlewares = session._middlewares if given_middlewares is None else given_middlewares
+        record_call = build_middleware(_is_decompressing(session, options))
         return {**options, "middlewares": (*middlewares, record_call)}
     except Exception:
+        if interception.is_shadow:
+            raise
         interception.report_failure("record a call made through aiohttp")
         return options
 
 
-def _build_recording_middleware(
-    library: ModuleType, interception: Interception, reader_class: type
-) -> Middleware:
-    async def record_call(request: Any, send_request: Callable[[Any], Awaitable[Any]]) -> Any:
-        open_call = await _begin_call(interception, request, library)
-        try:
-            response = await send_request(request)
-        except BaseException as error:
-            end_without_response(interception, open_call, error)
-            raise
-        _record_response(interception, open_call, response, reader_class)
-        return response
+def _is_decompressing(session: Any, options: dict[str, Any]) -> bool:
+    given = options.get("auto_decompress")
+    return bool(session.auto_decompress if given is None else given)
 
-    return record_call
+
+def _build_recording_middleware(
+    library: ModuleType,
+    interception: Interception,
+    reader_class: type,
+    serving_parts: ServingParts | None,
+) -> BuildsMiddleware:
+    def build_middleware(is_decompressing: bool) -> Middleware:
+        async def record_call(request: Any, send_request: Callable[[Any], Awaitable[Any]]) -> Any:
+            open_call = await _begin_call(interception, request, library)
+            if open_call is not None and open_call.served_response is not None:
+                return serve_response(
+                    serving_parts,
+                    interception,
+                    open_call,
+                    open_call.served_response,
+                    ServedRequest(request, is_decompressing),
+                )
+            try:
+                response = await send_request(request)
+            except BaseException as error:
+                end_without_response(interception, open_call, error)
+                raise
+            _record_response(interception, open_call, response, reader_class)
+            return response
+
+        return record_call
+
+    return build_middleware
 
 
 async def _begin_call(
@@ -136,6 +175,8 @@ async def _begin_call(
     try:
         call = await _translate_request(request, library)
     except Exception:
+        if interception.is_shadow:
+            return interception.fake_undescribed_call()
         interception.report_failure("read an outbound request")
         return None
     return interception.begin(call)

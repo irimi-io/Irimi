@@ -4,13 +4,13 @@ import functools
 import io
 from collections.abc import Callable
 from dataclasses import dataclass
-from http import HTTPStatus
 from types import ModuleType
 from typing import Any, Protocol
 
 from irimi._interception import Interception, OpenCall
 from irimi._recorded_calls import RecordedResponse
 from irimi._response_recording import end_without_response
+from irimi._status_reasons import find_reason
 
 DEFERRED_PROXY_ATTRIBUTE = "_irimi_deferred_proxy_preparation"
 
@@ -66,7 +66,7 @@ def serve_response(
             body=io.BytesIO(served.body),
             headers=served.headers,
             status=served.status,
-            reason=_find_reason(served.status),
+            reason=find_reason(served.status),
             preload_content=options.preload_content,
             decode_content=options.decode_content,
             pool=options.pool,
@@ -81,10 +81,3 @@ def serve_response(
         options.pool._put_conn(options.response_connection)
     interception.end_served(open_call)
     return response
-
-
-def _find_reason(status: int) -> str | None:
-    try:
-        return HTTPStatus(status).phrase
-    except ValueError:
-        return None
