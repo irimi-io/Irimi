@@ -1,3 +1,6 @@
+import asyncio
+import gzip
+import json
 import os
 import subprocess
 import sys
@@ -8,12 +11,17 @@ import irimi
 import pytest
 
 TakeEvents = Callable[[], list[dict[str, Any]]]
+Call = tuple[str, str, str | None]
+Answer = dict[str, Any]
 
 SHADOW_SCRIPT = """
 import os
 from pathlib import Path
 
-import httpx
+import asyncio
+import json
+
+import {library} as http_library
 import irimi
 from irimi._sdk import SDK
 
@@ -23,8 +31,35 @@ recorded_run = SDK.start_replay(os.environ, Path.cwd())
 def echo_ticket(ticket_id):
     return ticket_id
 
+CALLS = json.loads(os.environ["REPLAY_CALLS"])
+IS_ASYNC = os.environ["REPLAY_MODE"] == "async"
+
 def read_stock():
-    return httpx.get(os.environ["UPSTREAM_URL"] + "/stock").status_code
+    return http_library.get(os.environ["UPSTREAM_URL"] + "/stock").status_code
+
+def read_answer(response):
+    return [response.status_code, response.text]
+
+def send_sync(call):
+    method, path, content = call
+    with http_library.Client() as client:
+        response = client.request(method, os.environ["UPSTREAM_URL"] + path, content=content)
+        return read_answer(response)
+
+async def send_async(call):
+    method, path, content = call
+    async with http_library.AsyncClient() as client:
+        response = await client.request(method, os.environ["UPSTREAM_URL"] + path, content=content)
+        return read_answer(response)
+
+async def send_all_together():
+    return list(await asyncio.gather(*[send_async(call) for call in CALLS]))
+
+@irimi.workflow
+def replay_calls():
+    if IS_ASYNC:
+        return asyncio.run(send_all_together())
+    return [send_sync(call) for call in CALLS]
 
 @irimi.workflow
 def check_stock():
@@ -55,11 +90,24 @@ def record_a_run(recorded_events: TakeEvents) -> list[dict[str, Any]]:
     return recorded_events()
 
 
-def run_shadow_script(store: Any, run_id: str, body: str) -> subprocess.CompletedProcess[str]:
+def run_shadow_script(
+    store: Any,
+    run_id: str,
+    body: str,
+    library: str = "httpx",
+    calls: tuple[Call, ...] = (),
+    mode: str = "sync",
+) -> subprocess.CompletedProcess[str]:
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("IRIMI_")}
     return subprocess.run(
-        [sys.executable, "-c", SHADOW_SCRIPT.format(body=body)],
-        env={**inherited, "IRIMI_STORE_URL": store.url, "IRIMI_REPLAY_RUN_ID": run_id},
+        [sys.executable, "-c", SHADOW_SCRIPT.format(body=body, library=library)],
+        env={
+            **inherited,
+            "IRIMI_STORE_URL": store.url,
+            "IRIMI_REPLAY_RUN_ID": run_id,
+            "REPLAY_CALLS": json.dumps(calls),
+            "REPLAY_MODE": mode,
+        },
         capture_output=True,
         text=True,
         timeout=60,
@@ -143,3 +191,229 @@ def test_a_read_the_recording_lacks_is_answered_live_and_flagged(
     assert upstream.requests == [("GET", "/stock", b"")]
     assert (call_end["answered"], call_end["flags"]) == ("live", ["unmatched_read"])
     assert call_end["response"]["status"] == 200
+
+
+def send_recorded_call(library: Any, mode: str, upstream_url: str, call: Call) -> None:
+    method, path, content = call
+    if mode == "sync":
+        with library.Client() as client:
+            client.request(method, upstream_url + path, content=content)
+        return
+
+    async def send() -> None:
+        async with library.AsyncClient() as client:
+            await client.request(method, upstream_url + path, content=content)
+
+    asyncio.run(send())
+
+
+def store_recorded_calls(
+    store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    library: Any,
+    mode: str,
+    steps: tuple[tuple[Call, Answer], ...],
+) -> str:
+    @irimi.workflow
+    def recorded_calls() -> None:
+        for call, answer in steps:
+            upstream.set_answer(call[1], **answer)
+            send_recorded_call(library, mode, upstream.url, call)
+
+    recorded_calls()
+    events = recorded_events()
+    run_id = str(events[0]["trace_id"])
+    store.set_run_events(run_id, events)
+    return run_id
+
+
+def json_answer(value: Any, **fields: Any) -> Answer:
+    return {"chunks": [json.dumps(value).encode()], **fields}
+
+
+def replay_calls(
+    store: Any, run_id: str, upstream: Any, library: Any, mode: str, calls: tuple[Call, ...]
+) -> tuple[list[list[Any]], list[dict[str, Any]], int]:
+    requests_before = len(upstream.requests)
+    completed = run_shadow_script(
+        store, run_id, "print(json.dumps(replay_calls()))", library.__name__, calls, mode
+    )
+    assert completed.stderr == ""
+    assert completed.returncode == 0
+    answers = json.loads(completed.stdout)
+    ended = [
+        event for event in store.take_events() if event["type"] == "end" and "answered" in event
+    ]
+    return answers, ended, len(upstream.requests) - requests_before
+
+
+@pytest.fixture(params=["sync", "async"])
+def mode(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+def test_a_matching_read_is_served_from_the_recording(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    read: Call = ("GET", "/stock", None)
+    run_id = store_recorded_calls(
+        fake_store, recorded_events, upstream, http_library, mode, ((read, json_answer({"n": 5})),)
+    )
+    upstream.set_answer("/stock", **json_answer({"n": 0}))
+
+    answers, ended, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, mode, (read,)
+    )
+
+    assert answers == [[200, '{"n": 5}']]
+    assert new_requests == 0
+    assert (ended[0]["answered"], ended[0]["matched"]["rule"]) == ("recorded", "same request")
+
+
+def test_a_changed_write_is_not_sent_and_gets_the_recorded_response(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    recorded_write: Call = ("POST", "/refund", '{"amount": 5}')
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        mode,
+        ((recorded_write, json_answer({"refund": "r-1"})),),
+    )
+
+    answers, ended, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, mode, (("POST", "/refund", '{"amount": 6}'),)
+    )
+
+    assert answers == [[200, '{"refund": "r-1"}']]
+    assert new_requests == 0
+    assert (ended[0]["answered"], ended[0]["changed"]) == ("recorded", True)
+
+
+def test_a_new_write_is_not_sent_and_gets_the_generic_fake(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        mode,
+        ((("GET", "/stock", None), json_answer({"n": 5})),),
+    )
+
+    answers, ended, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, mode, (("POST", "/charge", "{}"),)
+    )
+
+    assert answers == [[200, "{}"]]
+    assert new_requests == 0
+    assert (ended[0]["answered"], ended[0]["flags"]) == ("faked", ["new_write"])
+
+
+def test_an_unmatched_read_goes_live_and_is_flagged(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        mode,
+        ((("GET", "/stock", None), json_answer({"n": 5})),),
+    )
+    upstream.set_answer("/prices", **json_answer({"price": 3}))
+
+    answers, ended, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, mode, (("GET", "/prices", None),)
+    )
+
+    assert answers == [[200, '{"price": 3}']]
+    assert new_requests == 1
+    assert (ended[0]["answered"], ended[0]["flags"]) == ("live", ["unmatched_read"])
+
+
+def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    compressed: Call = ("GET", "/compressed", None)
+    chunked: Call = ("GET", "/chunked", None)
+    gzip_answer = {
+        "headers": [("Content-Type", "application/json"), ("Content-Encoding", "gzip")],
+        "chunks": [gzip.compress(b'{"zipped": true}')],
+    }
+    chunked_answer = {"chunks": [b'{"parts":', b" [1,", b" 2]}"]}
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        mode,
+        ((compressed, gzip_answer), (chunked, chunked_answer)),
+    )
+
+    answers, _, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, mode, (compressed, chunked)
+    )
+
+    assert [json.loads(text) for _, text in answers] == [{"zipped": True}, {"parts": [1, 2]}]
+    assert new_requests == 0
+
+
+def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    read: Call = ("GET", "/ticket", None)
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        "async",
+        tuple((read, json_answer({"ticket": number})) for number in range(3)),
+    )
+
+    answers, _, new_requests = replay_calls(
+        fake_store, run_id, upstream, http_library, "async", (read, read, read)
+    )
+
+    assert sorted(json.loads(text)["ticket"] for _, text in answers) == [0, 1, 2]
+    assert new_requests == 0
