@@ -41,8 +41,8 @@ class ResponseRecording:
                 error=error,
             )
         except Exception:
-            self._interception.report_failure("take the copy of an outbound response body")
             self._interception.release_live_call(self._open_call)
+            self._interception.report_failure("take the copy of an outbound response body")
             return
         self._interception.end(self._open_call, outcome)
 

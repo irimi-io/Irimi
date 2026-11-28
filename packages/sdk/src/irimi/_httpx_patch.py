@@ -141,10 +141,11 @@ def _record_response(
     try:
         recording = ResponseRecording(interception, open_call, _translate_response(response))
         response.stream = stream_class(response.stream, recording)
-        weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
+        if interception.is_shadow:
+            weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
     except Exception:
-        interception.report_failure("record an outbound response")
         interception.release_live_call(open_call)
+        interception.report_failure("record an outbound response")
 
 
 def _translate_request(request: Any, library: ModuleType) -> OutboundCall:
