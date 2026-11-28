@@ -741,6 +741,124 @@ def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
     assert new_requests == 0
 
 
+READ_A_SERVED_AIOHTTP_RESPONSE = """
+async def read(response):
+{read}
+
+async def send_and_read():
+    async with http_library.ClientSession() as session:
+        address = os.environ["UPSTREAM_URL"] + "{path}"
+        async with session.request("{method}", address) as response:
+            return await read(response)
+
+@irimi.workflow
+def replay_read():
+    return asyncio.run(send_and_read())
+
+print(json.dumps(replay_read()))
+"""
+READ_THE_BODY = "    return (await response.read()).decode()"
+READ_THE_STATUS_RAISED = """
+    try:
+        response.raise_for_status()
+    except http_library.ClientResponseError as error:
+        return error.status
+"""
+READ_THE_BODY_IN_CHUNKS = """
+    chunks = [chunk async for chunk in response.content.iter_chunked(4)]
+    return b"".join(chunks).decode()
+"""
+READ_THE_NOTE = '    return [response.headers.get("X-Note"), response.headers.get("X-Injected")]'
+WIRE_UTF8_NAME = "名".encode().decode("latin-1")
+
+
+@dataclass(frozen=True)
+class ServedRead:
+    call: Call
+    answer: Answer
+    read: str
+    expected: Any
+    recorded_text_replaced: tuple[str, str] = ("", "")
+
+
+SERVED_READS = {
+    "a HEAD has an empty body": ServedRead(
+        ("HEAD", "/stock", None), json_answer({"n": 5}), READ_THE_BODY, ""
+    ),
+    "a 4xx raises with the recorded status": ServedRead(
+        ("GET", "/missing", None), json_answer({}, status=404), READ_THE_STATUS_RAISED, 404
+    ),
+    "the body streams in chunks": ServedRead(
+        ("GET", "/chunked", None),
+        {"chunks": [b'{"parts":', b" [1,", b" 2]}"]},
+        READ_THE_BODY_IN_CHUNKS,
+        '{"parts": [1, 2]}',
+    ),
+    "a utf-8 header from the wire": ServedRead(
+        ("GET", "/file", None),
+        json_answer({}, headers=[("X-Note", f"filename={WIRE_UTF8_NAME}.txt")]),
+        READ_THE_NOTE,
+        ["filename=名.txt", None],
+    ),
+    "a header latin-1 cannot hold": ServedRead(
+        ("GET", "/file", None),
+        json_answer({}, headers=[("X-Note", "filename=NAME.txt")]),
+        READ_THE_NOTE,
+        ["filename=名.txt", None],
+        ("NAME", "名"),
+    ),
+    "a header with a line break is dropped": ServedRead(
+        ("GET", "/file", None),
+        json_answer({}, headers=[("X-Note", "before")]),
+        READ_THE_NOTE,
+        [None, None],
+        ("before", "before\r\nX-Injected: 1"),
+    ),
+}
+
+
+def replace_recorded_text(
+    events: list[dict[str, Any]], replaced: tuple[str, str]
+) -> list[dict[str, Any]]:
+    old, new = replaced
+    if not old:
+        return events
+    replaced_events: list[dict[str, Any]] = json.loads(
+        json.dumps(events).replace(old, json.dumps(new)[1:-1])
+    )
+    return replaced_events
+
+
+@pytest.mark.parametrize("served_read", SERVED_READS.values(), ids=SERVED_READS.keys())
+def test_a_served_aiohttp_response_reads_like_a_live_one(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    served_read: ServedRead,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    client = Client("aiohttp", "async")
+    events = record_calls(
+        recorded_events, upstream, client, ((served_read.call, served_read.answer),)
+    )
+    replaced_events = replace_recorded_text(events, served_read.recorded_text_replaced)
+    run_id = store_run(fake_store, replaced_events)
+    requests_before = len(upstream.requests)
+    method, path, _ = served_read.call
+
+    completed = run_shadow_script(
+        fake_store,
+        run_id,
+        READ_A_SERVED_AIOHTTP_RESPONSE.format(read=served_read.read, method=method, path=path),
+        client.library,
+    )
+
+    assert completed.stderr == ""
+    assert json.loads(completed.stdout) == served_read.expected
+    assert len(upstream.requests) == requests_before
+
+
 READ_COMPRESSED_THROUGH_AIOHTTP = """
 async def read_compressed():
     async with http_library.ClientSession({session_options}) as session:

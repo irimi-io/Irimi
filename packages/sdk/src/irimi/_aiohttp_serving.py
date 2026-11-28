@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 from dataclasses import dataclass
 from types import ModuleType
@@ -24,6 +25,9 @@ RESPONSE_PARAMETERS = (
     "stream_writer",
 )
 RESPONSE_ATTRIBUTES_SET_FROM_A_MESSAGE = ("_headers", "_raw_headers")
+PARSER_LIMITS = ("max_line_size", "max_field_size", "max_headers")
+TRIAL_RESPONSE = RecordedResponse(200, (("content-length", "2"),), b"{}")
+LINE_BREAKS = ("\r", "\n")
 
 
 @dataclass(frozen=True)
@@ -32,12 +36,19 @@ class ServingParts:
     stream_writer: Any
     protocol: Any
     methods_without_a_body: frozenset[str]
+    limit_names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ParserSettings:
+    is_decompressing: bool
+    limits: tuple[tuple[str, int], ...]
 
 
 @dataclass(frozen=True)
 class ServedRequest:
     request: Any
-    is_decompressing: bool
+    settings: ParserSettings
 
 
 def find_serving_parts(library: ModuleType) -> ServingParts | None:
@@ -47,14 +58,43 @@ def find_serving_parts(library: ModuleType) -> ServingParts | None:
             stream_writer=library.http.StreamWriter,
             protocol=library.base_protocol.BaseProtocol,
             methods_without_a_body=frozenset(library.helpers.EMPTY_BODY_METHODS),
+            limit_names=_find_limit_names(library.ClientSession),
         )
-    except (AttributeError, TypeError):
+    except (AttributeError, TypeError, ValueError):
         return None
     if not _builds_responses_as_expected(library.ClientResponse):
         return None
     if not isinstance(getattr(library.ClientSession, "auto_decompress", None), property):
         return None
+    if not _parses_as_expected(parts, library.ClientSession):
+        return None
     return parts
+
+
+def read_parser_settings(
+    parts: ServingParts, session: Any, options: dict[str, Any]
+) -> ParserSettings:
+    return ParserSettings(
+        is_decompressing=bool(_given_or(options.get("auto_decompress"), session.auto_decompress)),
+        limits=tuple(
+            (name, int(_given_or(options.get(name), getattr(session, f"_{name}"))))
+            for name in parts.limit_names
+        ),
+    )
+
+
+def _given_or(given: Any, session_default: Any) -> Any:
+    return session_default if given is None else given
+
+
+def _find_limit_names(session_class: Any) -> tuple[str, ...]:
+    request_options = inspect.signature(session_class._request).parameters
+    session_attributes: frozenset[str] = getattr(session_class, "ATTRS", frozenset())
+    return tuple(
+        name
+        for name in PARSER_LIMITS
+        if name in request_options and f"_{name}" in session_attributes
+    )
 
 
 def _builds_responses_as_expected(response_class: Any) -> bool:
@@ -63,8 +103,31 @@ def _builds_responses_as_expected(response_class: Any) -> bool:
     return all(name in vars(response_class) for name in RESPONSE_ATTRIBUTES_SET_FROM_A_MESSAGE)
 
 
+def _parses_as_expected(parts: ServingParts, session_class: Any) -> bool:
+    loop = asyncio.new_event_loop()
+    try:
+        session_defaults = inspect.signature(session_class).parameters
+        settings = ParserSettings(
+            is_decompressing=True,
+            limits=tuple((name, session_defaults[name].default) for name in parts.limit_names),
+        )
+        message, content = _parse_response(
+            parts, parts.protocol(loop), loop, TRIAL_RESPONSE, has_body=True, settings=settings
+        )
+        return bool(
+            message.code == TRIAL_RESPONSE.status
+            and message.raw_headers
+            and message.headers.get("content-length") == "2"
+            and content.read_nowait() == TRIAL_RESPONSE.body
+        )
+    except Exception:
+        return False
+    finally:
+        loop.close()
+
+
 def serve_response(
-    parts: ServingParts | None,
+    parts: ServingParts,
     interception: Interception,
     open_call: OpenCall,
     served: RecordedResponse,
@@ -80,13 +143,18 @@ def serve_response(
 
 
 def _build_response(
-    parts: ServingParts | None, served: RecordedResponse, served_request: ServedRequest
+    parts: ServingParts, served: RecordedResponse, served_request: ServedRequest
 ) -> Any:
-    if parts is None:
-        raise TypeError("this aiohttp cannot build a served response")
     request = served_request.request
     protocol = parts.protocol(request.loop)
-    message, content = _parse_response(parts, protocol, served, served_request)
+    message, content = _parse_response(
+        parts,
+        protocol,
+        request.loop,
+        served,
+        has_body=request.method not in parts.methods_without_a_body,
+        settings=served_request.settings,
+    )
     response = request.response_class(
         request.method,
         request.original_url,
@@ -109,16 +177,20 @@ def _build_response(
 
 
 def _parse_response(
-    parts: ServingParts, protocol: Any, served: RecordedResponse, served_request: ServedRequest
+    parts: ServingParts,
+    protocol: Any,
+    loop: Any,
+    served: RecordedResponse,
+    has_body: bool,
+    settings: ParserSettings,
 ) -> tuple[Any, Any]:
-    request = served_request.request
-    has_body = request.method not in parts.methods_without_a_body
     parser = parts.response_parser(
         protocol,
-        request.loop,
+        loop,
         LARGEST_PARSER_BUFFER_LIMIT,
         response_with_body=has_body,
-        auto_decompress=served_request.is_decompressing,
+        auto_decompress=settings.is_decompressing,
+        **dict(settings.limits),
     )
     messages, _, _ = parser.feed_data(_write_response(served, has_body))
     [(message, content)] = messages
@@ -127,6 +199,22 @@ def _parse_response(
 
 def _write_response(served: RecordedResponse, has_body: bool) -> bytes:
     status_line = f"HTTP/1.1 {served.status} {find_reason(served.status) or ''}\r\n"
-    header_lines = "".join(f"{name}: {value}\r\n" for name, value in served.headers)
-    head = (status_line + header_lines + "\r\n").encode("latin-1")
+    header_lines = b"".join(
+        _write_header_line(name, value)
+        for name, value in served.headers
+        if not _has_line_break(name) and not _has_line_break(value)
+    )
+    head = status_line.encode("ascii") + header_lines + b"\r\n"
     return head + served.body if has_body else head
+
+
+def _has_line_break(text: str) -> bool:
+    return any(line_break in text for line_break in LINE_BREAKS)
+
+
+def _write_header_line(name: str, value: str) -> bytes:
+    line = f"{name}: {value}\r\n"
+    try:
+        return line.encode("latin-1")
+    except UnicodeEncodeError:
+        return line.encode("utf-8", "surrogateescape")
