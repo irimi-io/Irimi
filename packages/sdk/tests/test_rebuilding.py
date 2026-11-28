@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 from irimi._rebuilding import RebuildError, rebuild
@@ -77,6 +78,7 @@ def test_fields_that_are_not_constructor_arguments_are_restored() -> None:
         ({"$irimi": "object", "type": "test_rebuilding.Strict", "fields": {"wrong": 1}}, "Strict"),
         ({"$irimi": "object", "type": "json.loads", "fields": {}}, "json.loads"),
         ({"$irimi": "object", "type": "test_rebuilding.f.<locals>.Local", "fields": {}}, "Local"),
+        ({"$irimi": "object", "type": "test_rebuilding..Strict", "fields": {}}, "Strict"),
         (mark_unserialisable("app.Thing"), "app.Thing"),
         (mark_redacted("secret"), "redacted"),
         ({"$irimi": "mystery"}, "mystery"),
@@ -85,3 +87,27 @@ def test_fields_that_are_not_constructor_arguments_are_restored() -> None:
 def test_values_that_cannot_be_rebuilt_raise(value: JsonValue, named: str) -> None:
     with pytest.raises(RebuildError, match=named):
         rebuild(value)
+
+
+@pytest.mark.parametrize(
+    ("module_name", "source", "cause"),
+    [
+        ("broken_at_import", "raise RuntimeError('exploded')\n", RuntimeError),
+        ("needs_missing_dependency", "import dependency_nobody_has\n", ModuleNotFoundError),
+    ],
+)
+def test_a_module_that_fails_to_import_is_reported_as_broken(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module_name: str,
+    source: str,
+    cause: type[Exception],
+) -> None:
+    (tmp_path / f"{module_name}.py").write_text(source)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    value: JsonValue = {"$irimi": "object", "type": f"{module_name}.Foo", "fields": {}}
+
+    with pytest.raises(RebuildError, match=f"cannot import {module_name}") as raised:
+        rebuild(value)
+
+    assert isinstance(raised.value.__cause__, cause)

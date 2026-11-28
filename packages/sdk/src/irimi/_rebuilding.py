@@ -64,14 +64,26 @@ def _construct(object_type: type, fields: dict[str, object]) -> object:
 
 def _import_type(type_name: str) -> type:
     parts = type_name.split(".")
+    if not all(parts):
+        raise RebuildError(f"{type_name} is not a valid type name")
     for split in range(len(parts) - 1, 0, -1):
         module_name = ".".join(parts[:split])
         try:
             found: object = importlib.import_module(module_name)
-        except ImportError:
-            continue
+        except ModuleNotFoundError as error:
+            if _is_missing_module_or_parent(error, module_name):
+                continue
+            raise RebuildError(f"cannot import {module_name} for {type_name}: {error}") from error
+        except Exception as error:
+            raise RebuildError(f"cannot import {module_name} for {type_name}: {error}") from error
         return _walk_to_type(found, parts[split:], type_name)
     raise RebuildError(f"cannot import the module of {type_name}")
+
+
+def _is_missing_module_or_parent(error: ModuleNotFoundError, module_name: str) -> bool:
+    return error.name is not None and (
+        module_name == error.name or module_name.startswith(f"{error.name}.")
+    )
 
 
 def _walk_to_type(found: object, names: list[str], type_name: str) -> type:
