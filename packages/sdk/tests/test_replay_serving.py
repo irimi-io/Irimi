@@ -55,6 +55,27 @@ async def send_async(call):
 async def send_all_together():
     return list(await asyncio.gather(*[send_async(call) for call in CALLS]))
 
+class UnreadableBody(http_library.ByteStream):
+    def __iter__(self):
+        raise OSError("unreadable")
+
+    async def __aiter__(self):
+        raise OSError("unreadable")
+        yield b""
+
+def send_unreadable_request():
+    request = http_library.Request(
+        "POST", os.environ["UPSTREAM_URL"] + "/x", stream=UnreadableBody(b"")
+    )
+    if IS_ASYNC:
+        return asyncio.run(send_unreadable_request_async(request))
+    with http_library.Client() as client:
+        return read_answer(client.send(request))
+
+async def send_unreadable_request_async(request):
+    async with http_library.AsyncClient() as client:
+        return read_answer(await client.send(request))
+
 @irimi.workflow
 def replay_calls():
     if IS_ASYNC:
@@ -385,11 +406,12 @@ def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
         ((compressed, gzip_answer), (chunked, chunked_answer)),
     )
 
-    answers, _, new_requests = replay_calls(
+    answers, ended, new_requests = replay_calls(
         fake_store, run_id, upstream, http_library, mode, (compressed, chunked)
     )
 
     assert [json.loads(text) for _, text in answers] == [{"zipped": True}, {"parts": [1, 2]}]
+    assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
     assert new_requests == 0
 
 
@@ -417,3 +439,41 @@ def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
 
     assert sorted(json.loads(text)["ticket"] for _, text in answers) == [0, 1, 2]
     assert new_requests == 0
+
+
+def test_an_unreadable_request_is_faked_and_flagged(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    http_library: Any,
+    mode: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        http_library,
+        mode,
+        ((("GET", "/stock", None), json_answer({"n": 5})),),
+    )
+    requests_before = len(upstream.requests)
+
+    completed = run_shadow_script(
+        fake_store,
+        run_id,
+        "print(json.dumps(send_unreadable_request()))",
+        http_library.__name__,
+        mode=mode,
+    )
+    events = fake_store.take_events()
+    call_start = next(event for event in events if event.get("name") == "undescribed call")
+    call_end = next(event for event in events if event["type"] == "end" and "answered" in event)
+
+    assert completed.returncode == 0
+    assert "so it was faked" in completed.stderr
+    assert json.loads(completed.stdout) == [200, "{}"]
+    assert len(upstream.requests) == requests_before
+    assert call_start["span_id"] == call_end["span_id"]
+    assert (call_end["answered"], call_end["flags"]) == ("faked", ["undescribed_call"])
