@@ -4,9 +4,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from irimi._errors import describe_error
 from irimi._recording import Payload
+from irimi._replay_decisions import Decision
+from irimi._replay_fields import describe_decision
 from irimi._serialisation import serialise, serialise_arguments
-from irimi._wire import JsonValue, field_names, write_flags
+from irimi._wire import Flag, JsonValue, field_names, write_flags
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class CallLabel:
     import_path: str
     is_write: bool = False
     is_read: bool = False
+    fake: object = ...
 
 
 @dataclass(frozen=True)
@@ -44,12 +48,27 @@ def describe_start(
     return Payload(fields, call_input.approximate_size)
 
 
-def describe_output(output: object) -> Payload:
+def describe_output(output: object, decision: Decision | None) -> Payload:
     serialised = serialise(output)
     fields: dict[str, JsonValue] = {field_names.STATUS: "ok", field_names.OUTPUT: serialised.value}
-    if not serialised.is_complete:
-        fields[field_names.FLAGS] = write_flags("unserialisable_output")
-    return Payload(fields, serialised.approximate_size)
+    flags: tuple[Flag, ...] = () if serialised.is_complete else (field_names.UNSERIALISABLE_OUTPUT,)
+    return Payload(_add_answer(fields, flags, decision), serialised.approximate_size)
+
+
+def describe_raised(error: BaseException, decision: Decision | None) -> Payload:
+    described = describe_error(error)
+    return Payload(_add_answer(dict(described.fields), (), decision), described.approximate_size)
+
+
+def _add_answer(
+    fields: dict[str, JsonValue], flags: tuple[Flag, ...], decision: Decision | None
+) -> dict[str, JsonValue]:
+    if decision is not None:
+        fields = {**fields, **describe_decision(decision)}
+        flags = (*flags, *decision.flags)
+    if flags:
+        fields[field_names.FLAGS] = write_flags(*flags)
+    return fields
 
 
 def _describe_root(
