@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
 from types import ModuleType
-from typing import Any
+from typing import Any, Protocol
 
 from irimi._interception import Interception, OpenCall
 from irimi._recorded_calls import RecordedResponse
@@ -15,14 +15,19 @@ from irimi._response_recording import end_without_response
 DEFERRED_PROXY_ATTRIBUTE = "_irimi_deferred_proxy_preparation"
 
 
+class ConnectionPool(Protocol):
+    def _put_conn(self, conn: object) -> None: ...
+
+
 @dataclass(frozen=True)
 class ResponseOptions:
-    pool: Any
-    method: Any
-    retries: Any
-    response_connection: Any
-    preload_content: Any
-    decode_content: Any
+    pool: ConnectionPool
+    method: str
+    url: str
+    retries: object
+    response_connection: object | None
+    preload_content: bool
+    decode_content: bool
 
 
 def wrap_prepare_proxy(
@@ -65,13 +70,15 @@ def serve_response(
             preload_content=options.preload_content,
             decode_content=options.decode_content,
             pool=options.pool,
-            connection=options.response_connection,
             retries=options.retries,
             request_method=options.method,
+            request_url=options.url,
         )
     except BaseException as error:
         end_without_response(interception, open_call, error)
         raise
+    if options.response_connection is not None:
+        options.pool._put_conn(options.response_connection)
     interception.end_served(open_call)
     return response
 

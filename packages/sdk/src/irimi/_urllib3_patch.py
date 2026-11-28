@@ -24,6 +24,7 @@ LEADING_REQUEST_PARAMETERS = ("self", "conn", "method", "url")
 RECORDED_REQUEST_PARAMETERS = ("body", "headers")
 SERVING_PARAMETERS = ("retries", "response_conn", "preload_content", "decode_content")
 PROXY_POOL_CLASSES = ("HTTPConnectionPool", "HTTPSConnectionPool")
+POOL_METHODS_SERVING_USES = ("_raise_timeout", "_put_conn")
 RESPONSE_METHODS = ("_raw_read", "_handle_chunk", "read_chunked", "close")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LONGEST_BODY_TAKEN = BODY_LIMIT + 1
@@ -35,7 +36,7 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
     response_class: Any = getattr(library, "HTTPResponse", None)
     if not _sends_one_request(getattr(pool_class, "_make_request", None)):
         return False
-    if not _defers_proxy_preparation_as_expected(library, pool_class):
+    if not _serves_as_expected(library, pool_class):
         return False
     if not callable(getattr(connection_class, "getresponse", None)):
         return False
@@ -70,10 +71,10 @@ def _sends_one_request(make_request: object) -> bool:
     }
 
 
-def _defers_proxy_preparation_as_expected(library: ModuleType, pool_class: object) -> bool:
+def _serves_as_expected(library: ModuleType, pool_class: object) -> bool:
     if "_prepare_proxy" not in vars(pool_class):
         return False
-    if not callable(getattr(pool_class, "_raise_timeout", None)):
+    if not all(callable(getattr(pool_class, name, None)) for name in POOL_METHODS_SERVING_USES):
         return False
     return isinstance(_find_ssl_error(library), type)
 
@@ -271,6 +272,7 @@ def _wrap_make_request(
             response_options = ResponseOptions(
                 pool=pool,
                 method=method,
+                url=url,
                 retries=parameters.find_argument("retries", arguments, options),
                 response_connection=parameters.find_argument("response_conn", arguments, options),
                 preload_content=parameters.find_argument("preload_content", arguments, options),

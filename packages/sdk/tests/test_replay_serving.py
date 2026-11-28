@@ -24,14 +24,6 @@ import asyncio
 import os
 
 import {library} as http_library
-
-class UnreadableBody:
-    @property
-    def read(self):
-        raise OSError("unreadable")
-
-    def __iter__(self):
-        raise OSError("unreadable")
 """
 
 SENDERS = {
@@ -82,6 +74,14 @@ def send_sync(call):
         http_library.request(method, os.environ["UPSTREAM_URL"] + path, data=content)
     )
 
+class UnreadableBody:
+    @property
+    def read(self):
+        raise OSError("unreadable")
+
+    def __iter__(self):
+        raise OSError("unreadable")
+
 def send_unreadable_request(is_async):
     return read_answer(
         http_library.post(os.environ["UPSTREAM_URL"] + "/x", data=UnreadableBody())
@@ -96,6 +96,14 @@ def send_sync(call):
     return read_answer(
         http_library.request(method, os.environ["UPSTREAM_URL"] + path, body=content)
     )
+
+class UnreadableBody:
+    @property
+    def read(self):
+        raise OSError("unreadable")
+
+    def __iter__(self):
+        raise OSError("unreadable")
 
 def send_unreadable_request(is_async):
     return read_answer(
@@ -181,6 +189,7 @@ def run_shadow_script(
     library: str = "httpx",
     calls: tuple[Call, ...] = (),
     mode: str = "sync",
+    timeout_seconds: float = 60,
 ) -> subprocess.CompletedProcess[str]:
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("IRIMI_")}
     script = SHADOW_SCRIPT.format(sender=write_sender(library), body=body)
@@ -195,7 +204,7 @@ def run_shadow_script(
         },
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=timeout_seconds,
     )
 
 
@@ -482,6 +491,45 @@ def test_a_served_call_opens_no_connection(
 
     assert answers == [[200, '{"n": 5}']]
     assert ended[0]["answered"] == "recorded"
+
+
+SENDS_THROUGH_ONE_POOLED_CONNECTION = {
+    "requests": """
+session = http_library.Session()
+session.mount("http://", http_library.adapters.HTTPAdapter(pool_maxsize=1, pool_block=True))
+print(json.dumps([session.get(os.environ["UPSTREAM_URL"] + "/stock").json() for _ in range(2)]))
+""",
+    "urllib3": """
+pool = http_library.connection_from_url(os.environ["UPSTREAM_URL"], maxsize=1, block=True)
+print(json.dumps([pool.urlopen("GET", "/stock", preload_content=False).json() for _ in range(2)]))
+""",
+}
+
+
+@pytest.mark.parametrize("library", ["requests", "urllib3"])
+def test_a_served_call_gives_its_pooled_connection_back(
+    fake_store: Any, recorded_events: TakeEvents, upstream: Any, library: str, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    read: Call = ("GET", "/stock", None)
+    run_id = store_recorded_calls(
+        fake_store,
+        recorded_events,
+        upstream,
+        Client(library, "sync"),
+        ((read, json_answer({"n": 5})), (read, json_answer({"n": 6}))),
+    )
+
+    completed = run_shadow_script(
+        fake_store,
+        run_id,
+        SENDS_THROUGH_ONE_POOLED_CONNECTION[library],
+        library,
+        timeout_seconds=10,
+    )
+
+    assert completed.stderr == ""
+    assert json.loads(completed.stdout) == [{"n": 5}, {"n": 6}]
 
 
 def test_a_503_urllib3_retried_replays_to_the_answer_of_the_retry(
