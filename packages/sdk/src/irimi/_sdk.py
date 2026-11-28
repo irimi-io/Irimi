@@ -217,10 +217,11 @@ def init(
     `IRIMI_STORE_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a store
     URL nothing is recorded. `version` names the deployment and falls back to the git commit.
 
-    A replay refuses to run while a client irimi cannot intercept, such as a database driver, is
-    loaded. `dangerously_allow_unpatched` names the clients it may run with anyway, once every
-    write through them is labeled `@irimi.function(write=True)`. It has no effect outside a
-    replay.
+    A replay stops when it finds a client irimi cannot intercept, such as a database driver: once
+    the workflow's module has been imported, and again whenever the workflow imports one later.
+    A client irimi does not know by name is not caught. `dangerously_allow_unpatched` names the
+    clients a replay may run with anyway, once every write through them is labeled
+    `@irimi.function(write=True)`. It has no effect outside a replay.
 
     It never raises and never blocks: if the store cannot be reached, recording is dropped and
     the app carries on. A second call is ignored.
@@ -231,12 +232,16 @@ def init(
             api_key=api_key,
             version=version,
             environment=environment,
-            dangerously_allow_unpatched=tuple(dangerously_allow_unpatched),
+            dangerously_allow_unpatched=_read_client_names(dangerously_allow_unpatched),
         )
         return SDK.init(arguments, os.environ, Path.cwd())
     except Exception:
         SDK.report_failure("initialise")
         return NORMAL_RUN
+
+
+def _read_client_names(names: Sequence[str]) -> tuple[str, ...]:
+    return (names,) if isinstance(names, str) else tuple(names)
 
 
 def flush(timeout: float | None = None) -> bool:

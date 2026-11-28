@@ -33,12 +33,16 @@ def main(environment_variables: Mapping[str, str], working_directory: Path) -> i
     try:
         recorded_run, replay = SDK.start_replay(environment_variables, working_directory)
         workflow_call = _prepare_workflow_call(recorded_run.root)
-        refuse_unallowed_clients(replay, environment_variables, sys.modules)
+        refuse_unallowed_clients(replay, environment_variables, list(sys.modules))
     except ReplayRefusal as refusal:
         return _fail(str(refusal))
     runs_started_before_the_call = len(replay.started_runs)
     try:
         _call_workflow(workflow_call)
+    except ReplayRefusal as refusal:
+        if not flush():
+            print(LOST_RECORDING, file=sys.stderr)
+        return _fail(str(refusal))
     except BaseException:
         if not flush():
             return _fail(LOST_RECORDING)
@@ -120,6 +124,8 @@ def _call_workflow(workflow_call: WorkflowCall) -> None:
             asyncio.run(workflow(*arguments, **keyword_arguments))
         else:
             workflow(*arguments, **keyword_arguments)
+    except ReplayRefusal:
+        raise
     except Exception as error:
         print(f"the workflow raised {type(error).__name__}: {error}", file=sys.stderr)
 

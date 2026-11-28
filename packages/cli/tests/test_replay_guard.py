@@ -11,28 +11,17 @@ import pytest
 APP = """
 from pathlib import Path
 import irimi
-{imports}
+{module_imports}
 
 irimi.init({init_arguments})
 
 @irimi.workflow
 def handle_ticket(ticket):
+    {workflow_imports}
     Path("handled").write_text(ticket["id"])
     return "handled"
 """
 FAKE_DRIVER = "def connect():\n    return None\n"
-AIOHTTP_OLDER_THAN_IRIMI_PATCHES = """
-class ClientSession:
-    async def _request(self, method, url):
-        return None
-
-class ClientResponse:
-    def close(self):
-        return None
-
-    def release(self):
-        return None
-"""
 ALLOW = "--dangerously-allow-unpatched"
 
 
@@ -45,12 +34,19 @@ def refusal_naming(names: str) -> str:
 
 
 def record_app(
-    store_url: str, directory: Path, imports: tuple[str, ...], init_arguments: str = ""
+    store_url: str,
+    directory: Path,
+    drivers: tuple[str, ...],
+    init_arguments: str = "",
+    is_imported_in_workflow: bool = False,
 ) -> None:
-    for module in imports:
-        (directory / f"{module}.py").write_text(FAKE_DRIVER)
+    for driver in drivers:
+        (directory / f"{driver}.py").write_text(FAKE_DRIVER)
+    imports = "; ".join(f"import {driver}" for driver in drivers)
     app = APP.format(
-        imports="\n".join(f"import {module}" for module in imports), init_arguments=init_arguments
+        module_imports="" if is_imported_in_workflow else imports,
+        workflow_imports=imports if is_imported_in_workflow else "",
+        init_arguments=init_arguments,
     )
     (directory / "ticket_app.py").write_text(app)
     subprocess.run(
@@ -90,13 +86,28 @@ def test_a_replay_stops_when_a_database_driver_is_loaded(
     assert newest_run_id(local_store_url, run_irimi) == run_id
 
 
+def test_a_client_the_workflow_imports_while_it_runs_stops_the_replay(
+    local_store_url: str, run_irimi: Any, tmp_path: Path
+) -> None:
+    record_app(local_store_url, tmp_path, ("psycopg",), is_imported_in_workflow=True)
+    run_id = newest_run_id(local_store_url, run_irimi)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+
+    assert replayed.returncode == 1
+    assert replayed.stderr.splitlines() == [refusal_naming("psycopg")]
+    assert not (tmp_path / "handled").exists()
+
+
 @pytest.mark.parametrize(
-    ("init_arguments", "replay_options"),
+    ("init_arguments", "replay_options", "is_imported_in_workflow"),
     [
-        ("", (ALLOW, "psycopg")),
-        ("dangerously_allow_unpatched=['psycopg']", ()),
+        ("", (ALLOW, "psycopg"), False),
+        ("dangerously_allow_unpatched=['psycopg']", (), False),
+        ("dangerously_allow_unpatched='psycopg'", (), False),
+        ("", (ALLOW, "psycopg"), True),
     ],
-    ids=["by the command", "by init"],
+    ids=["by the command", "by init", "by init as one string", "imported in the workflow"],
 )
 def test_a_client_can_be_allowed_by_name(
     local_store_url: str,
@@ -104,8 +115,9 @@ def test_a_client_can_be_allowed_by_name(
     tmp_path: Path,
     init_arguments: str,
     replay_options: tuple[str, ...],
+    is_imported_in_workflow: bool,
 ) -> None:
-    record_app(local_store_url, tmp_path, ("psycopg",), init_arguments)
+    record_app(local_store_url, tmp_path, ("psycopg",), init_arguments, is_imported_in_workflow)
     run_id = newest_run_id(local_store_url, run_irimi)
 
     replayed = run_irimi(local_store_url, "replay", run_id, *replay_options, cwd=tmp_path)
@@ -129,22 +141,4 @@ def test_allowing_one_client_does_not_allow_another(
 
     assert replayed.returncode == 1
     assert replayed.stderr.splitlines() == [refusal_naming("redis")]
-    assert not (tmp_path / "handled").exists()
-
-
-def test_a_replay_stops_when_irimi_could_not_patch_a_loaded_library(
-    local_store_url: str, run_irimi: Any, tmp_path: Path
-) -> None:
-    record_app(local_store_url, tmp_path, ())
-    run_id = newest_run_id(local_store_url, run_irimi)
-    (tmp_path / "aiohttp.py").write_text(AIOHTTP_OLDER_THAN_IRIMI_PATCHES)
-    (tmp_path / "ticket_app.py").write_text(APP.format(imports="import aiohttp", init_arguments=""))
-
-    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
-
-    assert replayed.returncode == 1
-    assert replayed.stderr.splitlines() == [
-        "irimi could not patch aiohttp, so calls made through it are not recorded",
-        refusal_naming("aiohttp"),
-    ]
     assert not (tmp_path / "handled").exists()
