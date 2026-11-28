@@ -179,6 +179,7 @@ def _begin_replayed_call(
         return _open_answered(None, answer_undescribed_call(label))
     if started.is_root and label.kind == "workflow":
         replay.started_runs.append(started.call.run.trace_id)
+        replay.running_workflow = started.call
         return OpenLabeledCall(started.call)
     try:
         answer = answer_function_call(replay.decider, label, started.fields)
@@ -205,6 +206,8 @@ def _end_call(
     recording = SDK.recording
     if opened.call is None or recording is None:
         return
+    if recording.replay is not None and recording.replay.running_workflow is opened.call:
+        recording.replay.running_workflow = None
     try:
         recording.recorder.end_call(opened.call, describe_end(outcome, opened.decision))
     except Exception:

@@ -11,7 +11,8 @@ from pathlib import Path
 
 from irimi._rebuilding import RebuildError, rebuild
 from irimi._recording_loader import ReplayRefusal
-from irimi._sdk import SDK, flush
+from irimi._replay_proxy import LiveCalls, catch_escaping_calls
+from irimi._sdk import SDK, STORE_URL_VARIABLE, flush
 from irimi._unpatched_clients import refuse_unallowed_clients
 from irimi._wire import JsonValue, StartEvent, field_names
 
@@ -31,7 +32,11 @@ class WorkflowCall:
 
 def main(environment_variables: Mapping[str, str], working_directory: Path) -> int:
     try:
-        recorded_run, replay = SDK.start_replay(environment_variables, working_directory)
+        live_calls = LiveCalls()
+        recorded_run, replay = SDK.start_replay(
+            environment_variables, working_directory, live_calls
+        )
+        catch_escaping_calls(live_calls, replay, environment_variables[STORE_URL_VARIABLE])
         workflow_call = _prepare_workflow_call(recorded_run.root)
         refuse_unallowed_clients(replay, environment_variables, list(sys.modules))
     except ReplayRefusal as refusal:

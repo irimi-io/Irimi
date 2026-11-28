@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import itertools
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -49,6 +50,14 @@ class Recorder:
 
     def find_current_call(self) -> ActiveCall | None:
         return self._current_call.get()
+
+    @contextmanager
+    def make_current(self, call: ActiveCall | None) -> Iterator[None]:
+        token = self._current_call.set(call)
+        try:
+            yield
+        finally:
+            self._current_call.reset(token)
 
     def begin_call(self, kind: str, name: str, payload: Payload) -> ActiveCall:
         call = self.begin_detached_call(kind, name, payload)

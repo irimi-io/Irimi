@@ -19,6 +19,7 @@ Headers = tuple[tuple[str, str], ...]
 
 EVENT_STREAM_TYPE = "text/event-stream"
 EVENT_ENDINGS = (b"\n\n", b"\r\r", b"\r\n\r\n")
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ class CallIdentity:
 def identify_call(call: OutboundCall) -> CallIdentity:
     address = urlsplit(call.url)
     host = address.hostname or ""
+    if call.method == "CONNECT" and not address.path:
+        return CallIdentity("http", f"CONNECT {host}")
     path = address.path or "/"
     llm_name = recognise_llm_call(call.method, host, path)
     if llm_name is not None:
@@ -61,7 +64,14 @@ def identify_call(call: OutboundCall) -> CallIdentity:
     return CallIdentity("http", f"{call.method} {host}{path}")
 
 
-def describe_request(call: OutboundCall, is_attached: bool) -> Payload:
+def find_address(url: str) -> tuple[str, int]:
+    address = urlsplit(url)
+    return address.hostname or "", address.port or DEFAULT_PORTS.get(address.scheme, 80)
+
+
+def describe_request(
+    call: OutboundCall, is_attached: bool, added_flags: tuple[Flag, ...] = ()
+) -> Payload:
     url = remove_userinfo(call.url)
     request: dict[str, JsonValue] = {
         "method": call.method,
@@ -69,7 +79,7 @@ def describe_request(call: OutboundCall, is_attached: bool) -> Payload:
         "headers": replace_credential_values(call.headers),
     }
     size = len(url) + _measure_header_values(call.headers)
-    flags: list[Flag] = []
+    flags: list[Flag] = list(added_flags)
     if not is_attached:
         flags.append("unattached")
     elif call.has_streamed_body:
