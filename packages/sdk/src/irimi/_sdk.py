@@ -23,6 +23,7 @@ from irimi._replay_decisions import Decides, ReplayDecider
 
 logger = logging.getLogger("irimi")
 
+STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
 
 
@@ -100,7 +101,7 @@ class Sdk:
             if self._is_replaying or self._first_arguments is not None:
                 raise ReplayRefusal("irimi was initialised before the replay started.")
             destination = Destination(
-                store_url=_require(environment_variables, "IRIMI_STORE_URL"),
+                store_url=_require(environment_variables, STORE_URL_VARIABLE),
                 api_key=environment_variables.get("IRIMI_API_KEY"),
             )
             source_run = _require(environment_variables, REPLAY_RUN_VARIABLE)
@@ -139,9 +140,11 @@ class Sdk:
         environment_variables: Mapping[str, str],
         working_directory: Path,
     ) -> InitResult:
-        store_url = arguments.store_url or environment_variables.get("IRIMI_STORE_URL")
+        store_url = arguments.store_url or environment_variables.get(STORE_URL_VARIABLE)
         if not store_url:
-            logger.warning("irimi has no store URL, so nothing is recorded; set IRIMI_STORE_URL")
+            logger.warning(
+                "irimi has no store URL, so nothing is recorded; set %s", STORE_URL_VARIABLE
+            )
             return NORMAL_RUN
         destination = Destination(
             store_url=store_url,

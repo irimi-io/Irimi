@@ -647,11 +647,15 @@ name = "irimi-cli"
 version = "0.0.0"
 source = { editable = "packages/cli" }
 dependencies = [
+    { name = "irimi" },
     { name = "irimi-store" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "irimi-store", editable = "packages/store" }]
+requires-dist = [
+    { name = "irimi", editable = "packages/sdk" },
+    { name = "irimi-store", editable = "packages/store" },
+]
 
 [[package]]
 name = "irimi-store"

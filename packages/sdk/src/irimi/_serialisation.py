@@ -5,7 +5,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from irimi._object_fields import keeps_state_outside_attributes, read_fields
-from irimi._wire import JsonValue, escape_reserved_key, mark_object, mark_unserialisable
+from irimi._wire import (
+    JsonValue,
+    escape_reserved_key,
+    field_names,
+    mark_object,
+    mark_unserialisable,
+)
 
 SIZE_OF_A_SMALL_VALUE = 8
 PLAIN_TYPES = frozenset({str, int, float, bool, type(None), list, tuple, dict})
@@ -32,7 +38,9 @@ def serialise(value: object) -> Serialised:
 def serialise_arguments(
     arguments: Sequence[object], keyword_arguments: Mapping[str, object]
 ) -> Serialised:
-    return serialise({"args": list(arguments), "kwargs": dict(keyword_arguments)})
+    return serialise(
+        {field_names.ARGS: list(arguments), field_names.KWARGS: dict(keyword_arguments)}
+    )
 
 
 def name_type(named: type) -> str:
