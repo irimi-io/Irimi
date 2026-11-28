@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -36,6 +36,7 @@ def describe_start(
     keyword_arguments: Mapping[str, object],
     settings: RunSettings,
     is_root: bool,
+    allowed_unpatched: Collection[str],
 ) -> Payload:
     call_input = serialise_arguments(arguments, keyword_arguments)
     fields: dict[str, JsonValue] = {field_names.INPUT: call_input.value}
@@ -44,7 +45,7 @@ def describe_start(
     if label.is_read:
         fields[field_names.READ] = True
     if is_root:
-        fields.update(_describe_root(label, settings, call_input.is_complete))
+        fields.update(_describe_root(label, settings, call_input.is_complete, allowed_unpatched))
     return Payload(fields, call_input.approximate_size)
 
 
@@ -72,7 +73,10 @@ def _add_answer(
 
 
 def _describe_root(
-    label: CallLabel, settings: RunSettings, is_input_complete: bool
+    label: CallLabel,
+    settings: RunSettings,
+    is_input_complete: bool,
+    allowed_unpatched: Collection[str],
 ) -> dict[str, JsonValue]:
     if label.kind == "function":
         return {field_names.FLAGS: write_flags("unattached")}
@@ -93,9 +97,17 @@ def _describe_root(
         field_names.DEPLOYMENT: deployment,
     }
     if settings.replay_source_run is not None:
-        fields[field_names.REPLAY] = {field_names.SOURCE_RUN: settings.replay_source_run}
+        fields[field_names.REPLAY] = _describe_replay(settings.replay_source_run, allowed_unpatched)
     if settings.environment is not None:
         fields[field_names.ENVIRONMENT] = settings.environment
     if not is_input_complete:
         fields[field_names.FLAGS] = write_flags("not_replayable")
     return fields
+
+
+def _describe_replay(source_run: str, allowed_unpatched: Collection[str]) -> dict[str, JsonValue]:
+    replay: dict[str, JsonValue] = {field_names.SOURCE_RUN: source_run}
+    if allowed_unpatched:
+        names: list[JsonValue] = [*sorted(allowed_unpatched)]
+        replay[field_names.ALLOWED_UNPATCHED] = names
+    return replay

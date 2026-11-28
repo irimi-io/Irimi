@@ -159,7 +159,12 @@ def _record_start(
 ) -> StartedCall | None:
     try:
         is_root = recording.recorder.find_current_call() is None
-        payload = describe_start(label, arguments, keyword_arguments, recording.settings, is_root)
+        allowed_unpatched = (
+            recording.replay.allowed_unpatched if recording.replay is not None else ()
+        )
+        payload = describe_start(
+            label, arguments, keyword_arguments, recording.settings, is_root, allowed_unpatched
+        )
         call = recording.recorder.begin_call(label.kind, label.name, payload)
         return StartedCall(call, payload.fields, is_root)
     except Exception:

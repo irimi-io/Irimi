@@ -23,9 +23,12 @@ irimi replay <run id>
 irimi runs <new run id>
 ```
 
-A replay does not yet guard against other writes. An unlabelled database write, or HTTP sent
-through a client irimi does not intercept, such as `urllib.request` or `http.client`, really
-happens.
+A replay does not run while a client irimi cannot intercept is loaded, such as a database driver
+(psycopg, SQLAlchemy, redis and others) or an HTTP client irimi could not patch. Label every write
+through it `@irimi.function(write=True)`, then allow it by name with
+`irimi replay <run id> --dangerously-allow-unpatched psycopg` or
+`irimi.init(dangerously_allow_unpatched=["psycopg"])`. HTTP sent through `urllib.request` or
+`http.client`, which irimi does not intercept, really happens.
 
 ## Development
 

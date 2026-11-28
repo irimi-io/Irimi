@@ -53,7 +53,7 @@ def _run_command(options: argparse.Namespace) -> int:
         print(f"no store address: pass --store-url or set {STORE_URL_VARIABLE}", file=sys.stderr)
         return USAGE_ERROR
     if options.command == "replay":
-        return replay_run(store_url, options.run_id, os.environ)
+        return replay_run(store_url, options.run_id, options.allowed_unpatched, os.environ)
     if options.run_id is None:
         return _list_runs(store_url, options.limit, options.cursor, options.json)
     return _show_run(store_url, options.run_id, options.json)
@@ -72,6 +72,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "replay", help="run a recorded run's workflow again, answered from its recording"
     )
     replay.add_argument("run_id", help="the run to replay")
+    replay.add_argument(
+        "--dangerously-allow-unpatched",
+        action="append",
+        default=[],
+        dest="allowed_unpatched",
+        metavar="NAME",
+        help="run even with this client loaded, which irimi cannot intercept; repeatable",
+    )
     replay.add_argument("--store-url", help=f"the store's address, else {STORE_URL_VARIABLE}")
     store = commands.add_parser("store", help="start a local store")
     store.add_argument("--port", type=int, default=DEFAULT_STORE_PORT)
