@@ -11,7 +11,7 @@ import socketserver
 import threading
 import urllib.request
 from collections import Counter
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from typing import Any
@@ -57,6 +57,7 @@ UNFORWARDED_HEADERS = frozenset(
         "transfer-encoding",
         "upgrade",
         "content-length",
+        "host",
     }
 )
 
@@ -96,7 +97,9 @@ class ReplayProxy:
         self.interception = Interception(shared.recorder, shared.report_failure, replay.decider)
 
     def start(self) -> str:
-        server = _ProxyServer((LOOPBACK_HOST, 0), functools.partial(_ProxyHandler, self))
+        server = _ProxyServer(
+            functools.partial(_ProxyHandler, self), self.interception.report_failure
+        )
         thread = threading.Thread(
             target=server.serve_forever,
             args=(SHUTDOWN_POLL_SECONDS,),
@@ -129,19 +132,23 @@ def set_proxy_variables(
     for name in PROXY_VARIABLES:
         environment[name] = proxy_url
     store_address = urlsplit(store_url).netloc.rpartition("@")[2]
-    bypassed = [
-        entry.strip()
-        for name in BYPASS_VARIABLES
-        for entry in environment.get(name, "").split(",")
-        if entry.strip()
-    ]
-    joined = ",".join(dict.fromkeys([*bypassed, store_address]))
     for name in BYPASS_VARIABLES:
-        environment[name] = joined
+        environment[name] = store_address
 
 
 class _ProxyServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
+
+    def __init__(
+        self,
+        handler: Callable[..., socketserver.BaseRequestHandler],
+        report_failure: Callable[[str], None],
+    ) -> None:
+        self._report_failure = report_failure
+        super().__init__((LOOPBACK_HOST, 0), handler)
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        self._report_failure("handle a call the replay proxy caught")
 
 
 def _stop_serving(server: _ProxyServer) -> None:
@@ -155,6 +162,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def __init__(self, proxy: ReplayProxy, *arguments: Any) -> None:
         self._proxy = proxy
         super().__init__(*arguments)
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except ConnectionError:
+            return
+
+    def log_message(self, format: str, *arguments: Any) -> None:
+        return
 
     def do_CONNECT(self) -> None:
         self.close_connection = True
@@ -202,8 +218,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         served = open_call.served_response
         if served is not None:
-            self._answer(ProxyAnswer(served.status, served.headers, served.body))
             interception.end_served(open_call)
+            self._answer(ProxyAnswer(served.status, served.headers, served.body))
             return
         try:
             answer = self._forward(host, port, body)
@@ -228,12 +244,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         origin_form = (target.path or "/") + (f"?{target.query}" if target.query else "")
         connection = http.client.HTTPConnection(host, port)
         try:
-            connection.putrequest(
-                self.command,
-                origin_form,
-                skip_host="host" in self.headers,
-                skip_accept_encoding=True,
-            )
+            connection.putrequest(self.command, origin_form, skip_accept_encoding=True)
             for name, value in self._read_headers():
                 if name.lower() not in UNFORWARDED_HEADERS:
                     connection.putheader(name, value)
@@ -260,11 +271,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         call = OutboundCall("CONNECT", "//" + self.path, self._read_headers(), None, False)
         open_call = self._proxy.begin_caught_call(call)
         refusal = OutboundResponse(FORBIDDEN, (("content-length", "0"),))
+        self._proxy.interception.end(open_call, CallOutcome(refusal, copy_body(b""), True, None))
         self.send_response_only(FORBIDDEN)
         self.send_header("content-length", "0")
         self.send_header("connection", "close")
         self.end_headers()
-        self._proxy.interception.end(open_call, CallOutcome(refusal, copy_body(b""), True, None))
 
     def _tunnel(self, host: str, port: int) -> None:
         try:
@@ -275,10 +286,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         with upstream:
             self.send_response_only(OK, "Connection Established")
             self.end_headers()
-            try:
-                _relay(self.connection, upstream)
-            except ConnectionError:
-                return
+            _relay(self.connection, upstream)
 
     def _read_body(self) -> bytes | None:
         if "chunked" in self.headers.get("transfer-encoding", "").lower():
@@ -286,15 +294,22 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         length = self.headers.get("content-length")
         if length is None:
             return None
-        return self.rfile.read(int(length))
+        return self.rfile.read(_read_size(length, 10))
 
     def _read_headers(self) -> Headers:
         return tuple(self.headers.items())
 
 
+def _read_size(digits: str | bytes, base: int) -> int:
+    size = int(digits, base)
+    if size < 0:
+        raise ValueError(f"a body cannot have a negative size: {size}")
+    return size
+
+
 def _read_chunked_body(stream: io.BufferedIOBase) -> bytes:
     chunks: list[bytes] = []
-    while size := int(stream.readline().split(b";")[0], 16):
+    while size := _read_size(stream.readline().split(b";")[0], 16):
         chunks.append(stream.read(size))
         stream.readline()
     while stream.readline().strip():

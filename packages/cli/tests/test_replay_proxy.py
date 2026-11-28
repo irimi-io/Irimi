@@ -16,6 +16,7 @@ import pytest
 
 APP = """
 import os
+import ssl
 import urllib.error
 import urllib.request
 
@@ -41,9 +42,9 @@ return urllib.request.urlopen(request).read().decode()
 """
 READ_A_CHARGE = 'return urllib.request.urlopen(UPSTREAM + "/v1/charges/ch_123").read().decode()'
 READ_A_CHARGE_OVER_HTTPS = """
-secure_url = UPSTREAM.replace("http://", "https://") + "/v1/charges/ch_123"
+unverified = ssl._create_unverified_context()
 try:
-    return urllib.request.urlopen(secure_url).read().decode()
+    return urllib.request.urlopen(SECURE_UPSTREAM + "/v1/charges/ch_123", context=unverified).read()
 except urllib.error.URLError:
     return "refused"
 """
@@ -51,6 +52,10 @@ READ_A_CHARGE_WITH_HTTPX2 = 'return httpx2.get(UPSTREAM + "/v1/charges/ch_123").
 READ_A_CHARGE_WITH_HTTPX2_OVER_HTTPS = (
     'return httpx2.get(SECURE_UPSTREAM + "/v1/charges/ch_123", verify=False).json()["id"]'
 )
+READ_A_CHARGE_THEN_SEND_A_REFUND = f"""
+httpx2.get(UPSTREAM + "/v1/charges/ch_123").json()
+{SEND_A_REFUND}
+"""
 DO_NOTHING = 'return "nothing"'
 HANDLE_A_TICKET = "import ticket_app; ticket_app.handle_ticket({'id': 'T-1042'})"
 
@@ -135,15 +140,60 @@ def test_an_unpatched_plain_http_read_goes_live_and_is_flagged(
     assert "caught_by_proxy" in calls[0]["flags"]
 
 
-def test_an_unpatched_https_connection_is_refused_and_flagged(
+@pytest.mark.parametrize("variable", ["NO_PROXY", "no_proxy"])
+@pytest.mark.parametrize("bypassed", ["*", "localhost,127.0.0.1"])
+def test_an_unpatched_write_is_faked_whatever_no_proxy_lets_bypass(
+    local_store_url: str,
+    run_irimi: Any,
+    upstream: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    bypassed: str,
+) -> None:
+    monkeypatch.setenv(variable, bypassed)
+
+    replayed, root, calls = replay_changed_app(
+        local_store_url, run_irimi, tmp_path, SEND_A_REFUND, SEND_A_REFUND
+    )
+
+    assert (replayed.returncode, replayed.stderr) == (0, "")
+    assert upstream.requests == [("POST", "/v1/refunds")]
+    assert root["mode"] == "shadow"
+    assert [(call["name"], call["answered"]) for call in calls] == [
+        ("POST 127.0.0.1/v1/refunds", "faked")
+    ]
+    assert "caught_by_proxy" in calls[0]["flags"]
+
+
+def test_an_unpatched_write_after_a_live_call_to_the_same_host_has_ended_is_faked(
     local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    replayed, _, calls = replay_changed_app(
+        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_THEN_SEND_A_REFUND
+    )
+
+    assert (replayed.returncode, replayed.stderr) == (0, "")
+    assert upstream.requests == [("GET", "/v1/charges/ch_123")]
+    assert [(call["name"], call["answered"], call["flags"]) for call in calls] == [
+        ("GET 127.0.0.1/v1/charges/ch_123", "live", ["unmatched_read"]),
+        ("POST 127.0.0.1/v1/refunds", "faked", ["caught_by_proxy", "new_write"]),
+    ]
+
+
+def test_an_unpatched_https_connection_is_refused_and_flagged(
+    local_store_url: str,
+    run_irimi: Any,
+    upstream: Any,
+    secure_upstream: list[str],
+    tmp_path: Path,
 ) -> None:
     replayed, root, calls = replay_changed_app(
         local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_OVER_HTTPS
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
-    assert upstream.requests == []
+    assert secure_upstream == []
     assert root["output"] == "refused"
     assert [(call["name"], call["answered"]) for call in calls] == [("CONNECT 127.0.0.1", "faked")]
     assert "caught_by_proxy" in calls[0]["flags"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import inspect
+import weakref
 from collections.abc import Awaitable, Callable
 from types import ModuleType
 from typing import Any
@@ -250,10 +251,12 @@ def _record_response(
         recording = ResponseRecording(interception, open_call, translated)
         if has_body_to_read:
             response.content = reader_class(content, _BodyRecording(content, recording))
+            weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
         else:
             recording.end(was_read_to_end=True, error=None)
     except Exception:
         interception.report_failure("record an outbound response")
+        interception.release_live_call(open_call)
 
 
 def _wrap_close(

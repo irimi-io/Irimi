@@ -34,7 +34,9 @@ A replay also points every client that honours proxy settings (`HTTP_PROXY`, `HT
 `ALL_PROXY`), such as `urllib.request` or `curl`, at a proxy of irimi's own. A plain HTTP call it
 catches is answered like any other call in the replay: from the recording, faked, or sent for real
 when it is a read. An HTTPS connection it catches is refused, since irimi cannot see what would be
-sent through it, and is recorded as `CONNECT <host>`. Both are flagged `caught_by_proxy`.
+sent through it, and is recorded as `CONNECT <host>`. Both are flagged `caught_by_proxy`. During a
+replay your own `NO_PROXY` is ignored and your `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` are
+replaced, so where calls out of your network need a company proxy, the replay's live calls fail.
 
 Some writes still really happen: those through a client irimi does not know by name, HTTP sent by
 a client that ignores proxy settings, such as `http.client` used directly, and a call the proxy

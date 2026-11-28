@@ -206,6 +206,7 @@ class _ResponseFollowing:
             attempt.recording = recording
         except Exception:
             self._interception.report_failure("record an outbound response")
+            self._interception.release_live_call(attempt.open_call)
             return None
         return followed
 
@@ -230,6 +231,7 @@ class _ResponseFollowing:
             )
         except Exception:
             self._interception.report_failure("record an outbound response")
+            self._interception.release_live_call(attempt.open_call)
             return
         self._interception.end(attempt.open_call, outcome)
 
