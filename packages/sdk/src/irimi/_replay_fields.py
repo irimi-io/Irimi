@@ -13,6 +13,4 @@ def describe_decision(decision: Decision) -> dict[str, JsonValue]:
         }
     if decision.is_changed:
         fields[field_names.CHANGED] = True
-    if decision.flags:
-        fields[field_names.FLAGS] = list(decision.flags)
     return fields

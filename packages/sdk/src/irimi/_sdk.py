@@ -160,9 +160,10 @@ class Sdk:
     ) -> PatchReport:
         self._exporter = Exporter(StoreClient(destination).send_batch, self._drops)
         recorder = Recorder(self._exporter.enqueue, time.time_ns)
-        self.recording = Recording(recorder, settings, replay)
         decider = replay.decider if replay is not None else None
-        return patch_installed_libraries(Interception(recorder, self.report_failure, decider))
+        report = patch_installed_libraries(Interception(recorder, self.report_failure, decider))
+        self.recording = Recording(recorder, settings, replay)
+        return report
 
     @property
     def _is_replaying(self) -> bool:

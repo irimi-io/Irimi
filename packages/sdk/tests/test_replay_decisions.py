@@ -418,11 +418,8 @@ def test_a_decision_is_written_as_wire_fields() -> None:
     }
 
 
-def test_an_unmatched_decision_is_written_with_only_its_flags() -> None:
-    assert describe_decision(FAKED_UNDESCRIBED_CALL) == {
-        "answered": "faked",
-        "flags": ["undescribed_call"],
-    }
+def test_an_unmatched_decision_is_written_with_only_its_answer() -> None:
+    assert describe_decision(FAKED_UNDESCRIBED_CALL) == {"answered": "faked"}
 
 
 def test_an_unmatched_read_leaves_the_recording_unclaimed() -> None:

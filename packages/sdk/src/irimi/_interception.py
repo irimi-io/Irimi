@@ -17,6 +17,8 @@ from irimi._recorded_calls import GENERIC_FAKE_RESPONSE, RecordedResponse, class
 from irimi._recording import ActiveCall, Payload, Recorder
 from irimi._replay_decisions import FAKED_UNDESCRIBED_CALL, CandidateCall, Decides, Decision
 
+UNDESCRIBED_CALL_NAME = "undescribed call"
+
 
 @dataclass(frozen=True)
 class OpenCall:
@@ -56,7 +58,12 @@ class Interception:
 
     def fake_undescribed_call(self) -> OpenCall:
         self.report_failure("describe an outbound call in a replay, so it was faked")
-        return OpenCall(None, False, FAKED_UNDESCRIBED_CALL, GENERIC_FAKE_RESPONSE)
+        try:
+            call = self._recorder.begin_detached_call("http", UNDESCRIBED_CALL_NAME, Payload({}, 0))
+        except Exception:
+            self.report_failure("record an undescribed outbound call")
+            call = None
+        return OpenCall(call, False, FAKED_UNDESCRIBED_CALL, GENERIC_FAKE_RESPONSE)
 
     def end_served(self, open_call: OpenCall) -> None:
         served = open_call.served_response

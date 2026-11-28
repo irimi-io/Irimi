@@ -20,7 +20,7 @@ from irimi._sdk import SDK
 recorded_run = SDK.start_replay(os.environ, Path.cwd())
 
 @irimi.workflow
-def handle_ticket(ticket_id):
+def echo_ticket(ticket_id):
     return ticket_id
 
 def read_stock():
@@ -46,12 +46,12 @@ def note_refund(order: str) -> str:
 
 
 @irimi.workflow
-def handle_ticket(ticket_id: str) -> str:
+def refund_ticket(ticket_id: str) -> str:
     return note_refund(look_up_order(ticket_id))
 
 
 def record_a_run(recorded_events: TakeEvents) -> list[dict[str, Any]]:
-    handle_ticket("T-1")
+    refund_ticket("T-1")
     return recorded_events()
 
 
@@ -81,13 +81,14 @@ def test_a_later_init_reports_shadow_mode(fake_store: Any, recorded_events: Take
     )
 
     assert "mode='shadow'" in completed.stdout
+    assert "patched=('httpx', 'httpx2', 'urllib3', 'aiohttp')" in completed.stdout
     assert completed.stderr == ""
 
 
 def test_the_replayed_run_names_its_source(fake_store: Any, recorded_events: TakeEvents) -> None:
     run_id = store_a_recorded_run(fake_store, recorded_events)
 
-    completed = run_shadow_script(fake_store, run_id, "handle_ticket('T-1')")
+    completed = run_shadow_script(fake_store, run_id, "echo_ticket('T-1')")
     run_start, _ = fake_store.take_events()
 
     assert completed.returncode == 0
