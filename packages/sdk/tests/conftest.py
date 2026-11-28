@@ -113,6 +113,7 @@ class UpstreamAnswer:
 class FakeUpstream:
     def __init__(self) -> None:
         self._answers: dict[str, UpstreamAnswer] = {}
+        self._first_answers: dict[str, UpstreamAnswer] = {}
         self.requests: list[tuple[str, str, bytes]] = []
         self.request_headers: list[dict[str, str]] = []
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._build_handler())
@@ -126,6 +127,13 @@ class FakeUpstream:
 
     def set_answer(self, path: str, **answer_fields: Any) -> None:
         self._answers[path] = UpstreamAnswer(**answer_fields)
+
+    def set_first_answer(self, path: str, **answer_fields: Any) -> None:
+        self._first_answers[path] = UpstreamAnswer(**answer_fields)
+
+    def _take_answer(self, path: str) -> UpstreamAnswer:
+        first_answer = self._first_answers.pop(path, None)
+        return first_answer or self._answers.get(path, UpstreamAnswer())
 
     def close(self) -> None:
         self._server.shutdown()
@@ -141,7 +149,7 @@ class FakeUpstream:
                 path = urlsplit(self.path).path
                 upstream.request_headers.append(dict(self.headers.items()))
                 upstream.requests.append((self.command, path, self._read_body()))
-                answer = upstream._answers.get(path, UpstreamAnswer())
+                answer = upstream._take_answer(path)
                 self.send_response(answer.status)
                 for name, value in answer.headers:
                     self.send_header(name, value)

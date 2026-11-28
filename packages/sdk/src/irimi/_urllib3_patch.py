@@ -2,21 +2,28 @@ from __future__ import annotations
 
 import functools
 import inspect
-import io
 import threading
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from types import GeneratorType, ModuleType
 from typing import Any
 
 from irimi._bodies import BODY_LIMIT
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import CallOutcome, Headers, OutboundCall, OutboundResponse
-from irimi._recorded_calls import RecordedResponse
 from irimi._response_recording import ResponseRecording, end_without_response
+from irimi._urllib3_serving import (
+    ResponseOptions,
+    prepare_deferred_proxy,
+    serve_response,
+    wrap_prepare_proxy,
+)
 
 FOLLOWED_RESPONSE_ATTRIBUTE = "_irimi_followed_response"
-REQUEST_PARAMETERS = ("method", "url", "body", "headers", "preload_content", "decode_content")
+LEADING_REQUEST_PARAMETERS = ("self", "conn", "method", "url")
+RECORDED_REQUEST_PARAMETERS = ("body", "headers")
+SERVING_PARAMETERS = ("retries", "response_conn", "preload_content", "decode_content")
+PROXY_POOL_CLASSES = ("HTTPConnectionPool", "HTTPSConnectionPool")
 RESPONSE_METHODS = ("_raw_read", "_handle_chunk", "read_chunked", "close")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LONGEST_BODY_TAKEN = BODY_LIMIT + 1
@@ -26,11 +33,9 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
     pool_class: Any = getattr(library, "HTTPConnectionPool", None)
     connection_class: Any = getattr(pool_class, "ConnectionCls", None)
     response_class: Any = getattr(library, "HTTPResponse", None)
-    if not _takes_parameters(
-        getattr(pool_class, "_make_request", None), ("conn", *REQUEST_PARAMETERS)
-    ):
+    if not _sends_one_request(getattr(pool_class, "_make_request", None)):
         return False
-    if not _takes_parameters(getattr(pool_class, "urlopen", None), REQUEST_PARAMETERS):
+    if not _defers_proxy_preparation_as_expected(library, pool_class):
         return False
     if not callable(getattr(connection_class, "getresponse", None)):
         return False
@@ -38,7 +43,6 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
         return False
     following = _ResponseFollowing(interception)
     make_request = _wrap_make_request(library, interception, following)
-    urlopen = _wrap_urlopen(library, interception, following)
     response_methods = {
         "_raw_read": _wrap_raw_read(response_class._raw_read, following),
         "_handle_chunk": _wrap_handle_chunk(response_class._handle_chunk, following),
@@ -46,17 +50,45 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
         "close": _wrap_close(response_class.close, following),
     }
     pool_class._make_request = make_request
-    pool_class.urlopen = urlopen
+    for proxy_pool_class in _find_proxy_pool_classes(library):
+        proxy_pool_class._prepare_proxy = wrap_prepare_proxy(
+            proxy_pool_class._prepare_proxy, interception
+        )
     connection_class.getresponse = _wrap_get_response(connection_class.getresponse, following)
     for name, method in response_methods.items():
         setattr(response_class, name, method)
     return True
 
 
-def _takes_parameters(function: object, names: tuple[str, ...]) -> bool:
-    if not callable(function):
+def _sends_one_request(make_request: object) -> bool:
+    if not callable(make_request):
         return False
-    return set(inspect.signature(function).parameters) >= set(names)
+    parameters = tuple(inspect.signature(make_request).parameters)
+    return parameters[:4] == LEADING_REQUEST_PARAMETERS and set(parameters) >= {
+        *RECORDED_REQUEST_PARAMETERS,
+        *SERVING_PARAMETERS,
+    }
+
+
+def _defers_proxy_preparation_as_expected(library: ModuleType, pool_class: object) -> bool:
+    if "_prepare_proxy" not in vars(pool_class):
+        return False
+    if not callable(getattr(pool_class, "_raise_timeout", None)):
+        return False
+    return isinstance(_find_ssl_error(library), type)
+
+
+def _find_proxy_pool_classes(library: ModuleType) -> list[Any]:
+    found = (getattr(library, name, None) for name in PROXY_POOL_CLASSES)
+    return [
+        pool_class
+        for pool_class in found
+        if pool_class is not None and "_prepare_proxy" in vars(pool_class)
+    ]
+
+
+def _find_ssl_error(library: ModuleType) -> object:
+    return getattr(getattr(library, "connectionpool", None), "BaseSSLError", None)
 
 
 def _reads_a_body_as_expected(response_class: object) -> bool:
@@ -84,17 +116,6 @@ class _ResponseFollowing:
     def __init__(self, interception: Interception) -> None:
         self._interception = interception
         self._waiting = threading.local()
-
-    def hold_unsent_call(self, open_call: OpenCall) -> None:
-        self._waiting.unsent_call = open_call
-
-    def has_unsent_call(self) -> bool:
-        return getattr(self._waiting, "unsent_call", None) is not None
-
-    def take_unsent_call(self) -> OpenCall | None:
-        unsent_call: OpenCall | None = getattr(self._waiting, "unsent_call", None)
-        self._waiting.unsent_call = None
-        return unsent_call
 
     def swap_waiting_attempt(self, attempt: _Attempt | None) -> _Attempt | None:
         previous_attempt: _Attempt | None = getattr(self._waiting, "attempt", None)
@@ -222,73 +243,48 @@ def _reads_from_socket(response: Any, socket: Any) -> bool:
         return False
 
 
-def _wrap_urlopen(
-    library: ModuleType, interception: Interception, following: _ResponseFollowing
-) -> Callable[..., Any]:
-    open_and_send = library.HTTPConnectionPool.urlopen
-    signature = inspect.signature(open_and_send)
-    skipped_header_value = library.util.SKIP_HEADER
-
-    @functools.wraps(open_and_send)
-    def urlopen(pool: Any, *arguments: Any, **options: Any) -> Any:
-        if not interception.is_shadow or following.has_unsent_call():
-            return open_and_send(pool, *arguments, **options)
-        request = _read_arguments(signature, pool, arguments, options)
-        if request is None:
-            return open_and_send(pool, *arguments, **options)
-        open_call = _begin_call(interception, pool, request, skipped_header_value)
-        if open_call is None:
-            return open_and_send(pool, *arguments, **options)
-        if open_call.served_response is not None:
-            return _serve_response(
-                library, interception, open_call, open_call.served_response, request
-            )
-        following.hold_unsent_call(open_call)
-        try:
-            return open_and_send(pool, *arguments, **options)
-        except BaseException as error:
-            _end_unsent_call(interception, following, error)
-            raise
-        finally:
-            following.take_unsent_call()
-
-    return urlopen
-
-
-def _end_unsent_call(
-    interception: Interception, following: _ResponseFollowing, error: BaseException
-) -> None:
-    unsent_call = following.take_unsent_call()
-    if unsent_call is not None:
-        end_without_response(interception, unsent_call, error)
-
-
 def _wrap_make_request(
     library: ModuleType, interception: Interception, following: _ResponseFollowing
 ) -> Callable[..., Any]:
     send_request = library.HTTPConnectionPool._make_request
-    signature = inspect.signature(send_request)
     response_class = library.HTTPResponse
     skipped_header_value = library.util.SKIP_HEADER
+    ssl_error: type[BaseException] = library.connectionpool.BaseSSLError
+    parameters = _Parameters(list(inspect.signature(send_request).parameters.values())[4:])
 
     @functools.wraps(send_request)
-    def _make_request(pool: Any, *arguments: Any, **options: Any) -> Any:
-        request = _read_arguments(signature, pool, arguments, options)
-        if request is None:
-            return send_request(pool, *arguments, **options)
-        open_call = following.take_unsent_call()
+    def _make_request(
+        pool: Any, conn: Any, method: Any, url: Any, *arguments: Any, **options: Any
+    ) -> Any:
+        open_call = _begin_call(
+            interception,
+            pool,
+            method,
+            url,
+            parameters.find_argument("body", arguments, options),
+            parameters.find_argument("headers", arguments, options),
+            skipped_header_value,
+        )
         if open_call is None:
-            open_call = _begin_call(interception, pool, request, skipped_header_value)
-        if open_call is None:
-            return send_request(pool, *arguments, **options)
+            return send_request(pool, conn, method, url, *arguments, **options)
         if open_call.served_response is not None:
-            return _serve_response(
-                library, interception, open_call, open_call.served_response, request
+            response_options = ResponseOptions(
+                pool=pool,
+                method=method,
+                retries=parameters.find_argument("retries", arguments, options),
+                response_connection=parameters.find_argument("response_conn", arguments, options),
+                preload_content=parameters.find_argument("preload_content", arguments, options),
+                decode_content=parameters.find_argument("decode_content", arguments, options),
             )
-        attempt = _Attempt(open_call, request["conn"])
+            return serve_response(
+                library, interception, open_call, open_call.served_response, response_options
+            )
+        attempt = _Attempt(open_call, conn)
         outer_attempt = following.swap_waiting_attempt(attempt)
         try:
-            response = send_request(pool, *arguments, **options)
+            if interception.is_shadow:
+                prepare_deferred_proxy(pool, conn, ssl_error)
+            response = send_request(pool, conn, method, url, *arguments, **options)
         except BaseException as error:
             following.end_failed_attempt(attempt, error)
             raise
@@ -298,40 +294,6 @@ def _wrap_make_request(
         return response
 
     return _make_request
-
-
-def _read_arguments(
-    signature: inspect.Signature, pool: Any, arguments: tuple[Any, ...], options: dict[str, Any]
-) -> Mapping[str, Any] | None:
-    try:
-        bound = signature.bind(pool, *arguments, **options)
-    except TypeError:
-        return None
-    bound.apply_defaults()
-    return bound.arguments
-
-
-def _serve_response(
-    library: ModuleType,
-    interception: Interception,
-    open_call: OpenCall,
-    served: RecordedResponse,
-    request: Mapping[str, Any],
-) -> Any:
-    try:
-        response = library.HTTPResponse(
-            body=io.BytesIO(served.body),
-            headers=served.headers,
-            status=served.status,
-            preload_content=request["preload_content"],
-            decode_content=request["decode_content"],
-            request_method=request["method"],
-        )
-    except BaseException as error:
-        end_without_response(interception, open_call, error)
-        raise
-    interception.end_served(open_call)
-    return response
 
 
 def _wrap_get_response(
@@ -416,11 +378,21 @@ def _wrap_close(
 def _begin_call(
     interception: Interception,
     pool: Any,
-    request: Mapping[str, Any],
+    method: Any,
+    target: Any,
+    body: Any,
+    headers: Any,
     skipped_header_value: object,
 ) -> OpenCall | None:
     try:
-        call = _translate_request(interception, pool, request, skipped_header_value)
+        in_memory_body = _find_in_memory_body(body) if interception.is_inside_workflow() else b""
+        call = OutboundCall(
+            method=str(method),
+            url=_build_url(str(pool.scheme), str(pool.host), pool.port, str(target)),
+            headers=_translate_request_headers(headers, skipped_header_value),
+            body=in_memory_body or None,
+            has_streamed_body=in_memory_body is None,
+        )
     except Exception:
         if interception.is_shadow:
             return interception.fake_undescribed_call()
@@ -429,29 +401,24 @@ def _begin_call(
     return interception.begin(call)
 
 
-def _translate_request(
-    interception: Interception,
-    pool: Any,
-    request: Mapping[str, Any],
-    skipped_header_value: object,
-) -> OutboundCall:
-    body = request["body"]
-    in_memory_body = _find_in_memory_body(body) if interception.is_inside_workflow() else b""
-    return OutboundCall(
-        method=str(request["method"]),
-        url=_build_url(str(pool.scheme), str(pool.host), pool.port, str(request["url"])),
-        headers=_translate_request_headers(request["headers"], skipped_header_value),
-        body=in_memory_body or None,
-        has_streamed_body=in_memory_body is None,
-    )
-
-
 def _build_url(scheme: str, host: str, port: int | None, target: str) -> str:
     if not target.startswith("/"):
         return target
     bracketed_host = f"[{host}]" if ":" in host else host
     shown_port = "" if port is None or port == DEFAULT_PORTS.get(scheme) else f":{port}"
     return f"{scheme}://{bracketed_host}{shown_port}{target}"
+
+
+class _Parameters:
+    def __init__(self, parameters: list[inspect.Parameter]) -> None:
+        self._positions = {parameter.name: index for index, parameter in enumerate(parameters)}
+        self._defaults = {parameter.name: parameter.default for parameter in parameters}
+
+    def find_argument(self, name: str, arguments: tuple[Any, ...], options: dict[str, Any]) -> Any:
+        if name in options:
+            return options[name]
+        position = self._positions[name]
+        return arguments[position] if position < len(arguments) else self._defaults[name]
 
 
 def _find_in_memory_body(body: Any) -> bytes | None:

@@ -2,11 +2,14 @@ import asyncio
 import gzip
 import json
 import os
+import socketserver
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import irimi
 import pytest
@@ -21,6 +24,14 @@ import asyncio
 import os
 
 import {library} as http_library
+
+class UnreadableBody:
+    @property
+    def read(self):
+        raise OSError("unreadable")
+
+    def __iter__(self):
+        raise OSError("unreadable")
 """
 
 SENDERS = {
@@ -40,7 +51,7 @@ async def send_async(call):
         response = await client.request(method, os.environ["UPSTREAM_URL"] + path, content=content)
         return read_answer(response)
 
-class UnreadableBody(http_library.ByteStream):
+class UnreadableStream(http_library.ByteStream):
     def __iter__(self):
         raise OSError("unreadable")
 
@@ -50,7 +61,7 @@ class UnreadableBody(http_library.ByteStream):
 
 def send_unreadable_request(is_async):
     request = http_library.Request(
-        "POST", os.environ["UPSTREAM_URL"] + "/x", stream=UnreadableBody(b"")
+        "POST", os.environ["UPSTREAM_URL"] + "/x", stream=UnreadableStream(b"")
     )
     if is_async:
         return asyncio.run(send_unreadable_request_async(request))
@@ -71,17 +82,10 @@ def send_sync(call):
         http_library.request(method, os.environ["UPSTREAM_URL"] + path, data=content)
     )
 
-class UnreadableHeaders(dict):
-    def items(self):
-        raise OSError("unreadable")
-
 def send_unreadable_request(is_async):
-    with http_library.Session() as session:
-        request = session.prepare_request(
-            http_library.Request("POST", os.environ["UPSTREAM_URL"] + "/x")
-        )
-        request.headers = UnreadableHeaders(request.headers)
-        return read_answer(session.send(request))
+    return read_answer(
+        http_library.post(os.environ["UPSTREAM_URL"] + "/x", data=UnreadableBody())
+    )
 """,
     "urllib3": """
 def read_answer(response):
@@ -93,13 +97,9 @@ def send_sync(call):
         http_library.request(method, os.environ["UPSTREAM_URL"] + path, body=content)
     )
 
-class UnreadableHeaders(dict):
-    def items(self):
-        raise OSError("unreadable")
-
 def send_unreadable_request(is_async):
     return read_answer(
-        http_library.request("GET", os.environ["UPSTREAM_URL"] + "/x", headers=UnreadableHeaders())
+        http_library.request("POST", os.environ["UPSTREAM_URL"] + "/x", body=UnreadableBody())
     )
 """,
 }
@@ -140,6 +140,10 @@ def replay_calls():
 @irimi.workflow
 def check_stock():
     return read_stock()
+
+@irimi.workflow
+def replay_unreadable_request():
+    return send_unreadable_request(IS_ASYNC)
 
 {body}
 irimi.flush()
@@ -331,6 +335,17 @@ def store_recorded_calls(
     return store_run(store, record_calls(recorded_events, upstream, client, steps))
 
 
+def move_recorded_calls(
+    events: list[dict[str, Any]], upstream_url: str, address: str
+) -> list[dict[str, Any]]:
+    upstream_host, host = urlsplit(upstream_url).hostname, urlsplit(address).hostname
+    moved = json.dumps(events).replace(upstream_url, address)
+    moved_events: list[dict[str, Any]] = json.loads(
+        moved.replace(f" {upstream_host}/", f" {host}/")
+    )
+    return moved_events
+
+
 def json_answer(value: Any, **fields: Any) -> Answer:
     return {"chunks": [json.dumps(value).encode()], **fields}
 
@@ -460,8 +475,7 @@ def test_a_served_call_opens_no_connection(
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     read: Call = ("GET", "/stock", None)
     events = record_calls(recorded_events, upstream, client, ((read, json_answer({"n": 5})),))
-    moved_events = json.loads(json.dumps(events).replace(upstream.url, unused_url))
-    run_id = store_run(fake_store, moved_events)
+    run_id = store_run(fake_store, move_recorded_calls(events, upstream.url, unused_url))
     monkeypatch.setenv("UPSTREAM_URL", unused_url)
 
     answers, ended, _ = replay_calls(fake_store, run_id, upstream, client, (read,))
@@ -470,28 +484,109 @@ def test_a_served_call_opens_no_connection(
     assert ended[0]["answered"] == "recorded"
 
 
-def test_a_live_call_whose_proxy_refuses_it_ends_once_with_the_error(
-    fake_store: Any, recorded_events: TakeEvents, unused_url: str
+def test_a_503_urllib3_retried_replays_to_the_answer_of_the_retry(
+    fake_store: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
 ) -> None:
-    run_id = store_a_recorded_run(fake_store, recorded_events)
-    body = f"""
-proxy = http_library.ProxyManager("{unused_url}", retries=1)
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    client = Client("urllib3", "sync")
+    read: Call = ("GET", "/busy", None)
+    upstream.set_first_answer("/busy", status=503, headers=[("Retry-After", "0")], chunks=[b"busy"])
+    run_id = store_recorded_calls(
+        fake_store, recorded_events, upstream, client, ((read, json_answer({"n": 5})),)
+    )
+
+    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (read,))
+
+    assert answers == [[200, '{"n": 5}']]
+    assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
+    assert new_requests == 0
+
+
+@pytest.mark.parametrize(
+    "client",
+    [Client("requests", "sync"), Client("urllib3", "sync")],
+    ids=["requests", "urllib3"],
+)
+def test_a_recorded_redirect_replays_to_the_final_response(
+    fake_store: Any, recorded_events: TakeEvents, upstream: Any, client: Client, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    moved: Call = ("GET", "/v1/stock", None)
+    upstream.set_answer("/v2/stock", **json_answer({"n": 2}))
+    redirect = {"status": 307, "headers": [("Location", "/v2/stock")], "chunks": [b""]}
+    run_id = store_recorded_calls(
+        fake_store, recorded_events, upstream, client, ((moved, redirect),)
+    )
+
+    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (moved,))
+
+    assert answers == [[200, '{"n": 2}']]
+    assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
+    assert new_requests == 0
+
+
+class ConnectionCounter(socketserver.TCPServer):
+    def __init__(self) -> None:
+        self.connections = 0
+        super().__init__(("127.0.0.1", 0), socketserver.BaseRequestHandler)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        self.connections += 1
+        self.shutdown_request(request)
+
+
+@pytest.fixture
+def refusing_proxy() -> Iterator[ConnectionCounter]:
+    listener = ConnectionCounter()
+    threading.Thread(target=listener.serve_forever, args=(0.01,), daemon=True).start()
+    yield listener
+    listener.shutdown()
+    listener.server_close()
+
+
+LIVE_READ_THROUGH_A_PROXY = """
 try:
-    proxy.request("GET", "https://api.example.test/stock")
-except http_library.exceptions.MaxRetryError as error:
-    print(type(error.reason).__name__)
+    send_sync(("GET", "/prices", None))
+except http_library.ConnectionError:
+    print("the proxy refused it")
 """
 
-    completed = run_shadow_script(fake_store, run_id, body, "urllib3")
-    http_events = [
-        event
-        for event in fake_store.take_events()
-        if "answered" in event or event.get("kind") == "http"
-    ]
 
-    assert completed.stdout == "ProxyError\n"
-    assert [event["type"] for event in http_events] == ["start", "end"]
-    assert (http_events[1]["status"], http_events[1]["answered"]) == ("error", "live")
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_a_served_call_never_reaches_the_proxy_and_a_live_one_does(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    refusing_proxy: ConnectionCounter,
+    scheme: str,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+    client = Client("requests", "sync")
+    read: Call = ("GET", "/stock", None)
+    events = record_calls(recorded_events, upstream, client, ((read, json_answer({"n": 5})),))
+    address = f"{scheme}://api.example.test"
+    run_id = store_run(fake_store, move_recorded_calls(events, upstream.url, address))
+    monkeypatch.setenv("UPSTREAM_URL", address)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, refusing_proxy.url)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "127.0.0.1")
+
+    answers, _, _ = replay_calls(fake_store, run_id, upstream, client, (read,))
+    connections_while_served = refusing_proxy.connections
+    completed = run_shadow_script(fake_store, run_id, LIVE_READ_THROUGH_A_PROXY, "requests")
+    call_end = next(event for event in fake_store.take_events() if "answered" in event)
+
+    assert answers == [[200, '{"n": 5}']]
+    assert connections_while_served == 0
+    assert completed.stdout == "the proxy refused it\n"
+    assert refusing_proxy.connections > 0
+    assert (call_end["status"], call_end["answered"]) == ("error", "live")
 
 
 def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
@@ -572,7 +667,7 @@ def test_an_unreadable_request_is_faked_and_flagged(
     completed = run_shadow_script(
         fake_store,
         run_id,
-        "print(json.dumps(send_unreadable_request(IS_ASYNC)))",
+        "print(json.dumps(replay_unreadable_request()))",
         client.library,
         mode=client.mode,
     )
