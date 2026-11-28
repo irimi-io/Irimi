@@ -63,6 +63,7 @@ UNMATCHED_READ: Flag = "unmatched_read"
 NEW_WRITE: Flag = "new_write"
 RECORDED_VALUE_UNSERVABLE: Flag = "recorded_value_unservable"
 CAUGHT_BY_PROXY: Flag = "caught_by_proxy"
+AFTER_DIVERGENCE: Flag = "after_divergence"
 
 
 def write_flags(*flags: Flag) -> list[JsonValue]:

@@ -14,9 +14,11 @@ Early development: the rebuild is not released yet.
 A replay runs a recorded run's workflow as the code is now and records the result as a new run.
 Calls that match the recording are answered from it. Writes sent through the HTTP clients irimi
 intercepts (httpx, httpx2, requests, urllib3 and aiohttp) and calls to functions marked
-`@irimi.function(write=True)` are never performed; a read with no match is sent for real. The
-workflow must live in a module that can be imported. Run the replay from the app's directory, with
-`IRIMI_STORE_URL` set:
+`@irimi.function(write=True)` are never performed; a read with no match is sent for real. Once
+the replay makes a write that is new or has different arguments, or skips a recorded write, every
+read answered from the recording after that is flagged `after_divergence`: its answer shows the
+world as the recorded run left it, not as the replay's writes would have. The workflow must live in
+a module that can be imported. Run the replay from the app's directory, with `IRIMI_STORE_URL` set:
 
 ```sh
 irimi replay <run id>

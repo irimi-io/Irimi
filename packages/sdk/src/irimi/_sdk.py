@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from irimi._delivery import Destination, StoreClient
+from irimi._divergence import DivergenceFlagging
 from irimi._drops import DropTally
 from irimi._exporter import Exporter
 from irimi._git import find_commit
@@ -123,7 +124,7 @@ class Sdk:
                 commit=find_commit(working_directory),
                 replay_source_run=source_run,
             )
-            decider = ReplayDecider(recorded_run.calls)
+            decider = DivergenceFlagging(ReplayDecider(recorded_run.calls), recorded_run.calls)
             recorder = self._start_exporting(destination)
             interception = Interception(recorder, self.report_failure, decider, live_calls)
             replay = Replay(source_run, decider, interception)

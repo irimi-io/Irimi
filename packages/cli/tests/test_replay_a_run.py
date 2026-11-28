@@ -25,6 +25,7 @@ def handle_ticket(ticket):
     charge = httpx2.get(UPSTREAM + "/v1/charges/ch_123").json()
     httpx2.post(UPSTREAM + "/v1/refunds", json={{"charge": charge["id"]}})
     record_refund(ticket["id"], "{note}")
+    httpx2.get(UPSTREAM + "/v1/charges/ch_123")
     return "{result}"
 """
 UNDECORATED_APP = """
@@ -90,7 +91,7 @@ def test_a_recorded_run_is_replayed_against_changed_code_without_sending_its_wri
     root_call, calls = read_root_and_calls(local_store_url, run_irimi, replay_id)
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
-    assert requests_when_recorded == 2
+    assert requests_when_recorded == 3
     assert len(upstream.requests) == requests_when_recorded
     assert refunds_when_recorded == "T-1042 v1\n"
     assert (tmp_path / "refunds.txt").read_text() == refunds_when_recorded
@@ -102,8 +103,10 @@ def test_a_recorded_run_is_replayed_against_changed_code_without_sending_its_wri
         ("recorded", "same request"),
         ("recorded", "same request"),
         ("recorded", "same name, same position"),
+        ("recorded", "same request"),
     ]
     assert calls[2]["changed"] is True
+    assert [call["flags"] for call in calls] == [[], [], [], ["after_divergence"]]
     assert replayed.stdout.splitlines() == [
         f"replayed {run_id} as {replay_id}",
         f"irimi runs {replay_id} shows it",
