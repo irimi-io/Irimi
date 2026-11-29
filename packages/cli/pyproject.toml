@@ -1,11 +1,24 @@
 [project]
-name = "irimi-cli"
-version = "0.0.0"
-description = "The irimi command line."
+name = "irimi"
+version = "0.2.0.dev0"
+description = "Shadow runs for AI agents: replay a production run with one change, writes faked, and see the difference."
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["irimi", "irimi-server"]
-classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "irimi-sdk==0.2.0.dev0",
+    "irimi-server==0.2.0.dev0",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+]
+
+[project.urls]
+Homepage = "https://github.com/irimi-io/Irimi"
+Issues = "https://github.com/irimi-io/Irimi/issues"
+Source = "https://github.com/irimi-io/Irimi"
 
 [project.scripts]
 irimi = "irimi_cli.main:main"
@@ -14,6 +27,9 @@ irimi = "irimi_cli.main:main"
 requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+module-name = "irimi_cli"
+
 [tool.uv.sources]
-irimi = { workspace = true }
+irimi-sdk = { workspace = true }
 irimi-server = { workspace = true }

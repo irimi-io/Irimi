@@ -1,11 +1,16 @@
-# irimi
+# irimi-sdk
 
-Shadow runs for AI agents. Record a workflow run in production, replay it with one change (a model,
-a prompt, code) with every write faked, and see how the two runs differ.
+The irimi SDK alone. irimi does shadow runs for AI agents: record a workflow run in production,
+replay it with one change (a model, a prompt, code) with every write faked, and see how the two
+runs differ.
 
 ```sh
-pip install irimi
+pip install irimi-sdk
 ```
+
+This is the part that runs inside an app and records it: `import irimi`, no dependencies, Python
+3.10 or newer. `pip install irimi` installs it together with the `irimi` command and the irimi
+server, and needs Python 3.12 or newer.
 
 ## Replay a run
 
@@ -28,8 +33,7 @@ irimi runs <new run id>
 `irimi replay <run id> --diff` ends by printing how the replay differs from the recorded run,
 call by call, as `irimi diff <run id> <new run id>` does.
 
-The `irimi` command comes from the irimi command line, which is not published yet:
-`pip install irimi` does not install it.
+The `irimi` command comes with `pip install irimi`; `pip install irimi-sdk` does not install it.
 
 A replay stops when it finds a client irimi cannot intercept, such as a database driver
 (psycopg, SQLAlchemy, redis and others) or an HTTP client irimi could not patch, and only when the

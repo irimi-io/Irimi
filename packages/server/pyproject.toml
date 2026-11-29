@@ -1,19 +1,29 @@
 [project]
 name = "irimi-server"
-version = "0.0.0"
-description = "The irimi server."
+version = "0.2.0.dev0"
+description = "The irimi server: takes recorded runs in and answers the reads. Installed by irimi."
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "irimi",
+    "irimi-sdk==0.2.0.dev0",
     "starlette>=1.10.0",
     "uvicorn>=0.54.0",
 ]
-classifiers = ["Private :: Do Not Upload"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+]
+
+[project.urls]
+Homepage = "https://github.com/irimi-io/Irimi"
+Issues = "https://github.com/irimi-io/Irimi/issues"
+Source = "https://github.com/irimi-io/Irimi"
 
 [build-system]
 requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"
 
 [tool.uv.sources]
-irimi = { workspace = true }
+irimi-sdk = { workspace = true }

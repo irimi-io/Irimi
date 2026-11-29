@@ -64,7 +64,7 @@ class ServerClient:
         from importlib import metadata
 
         try:
-            version = metadata.version("irimi")
+            version = metadata.version("irimi-sdk")
         except metadata.PackageNotFoundError:
             version = "unknown"
         return {"name": "irimi-python", "version": version}

@@ -2,15 +2,15 @@
 members = ["packages/*"]
 
 [tool.uv.sources]
-irimi = { workspace = true }
+irimi-sdk = { workspace = true }
 irimi-server = { workspace = true }
-irimi-cli = { workspace = true }
+irimi = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "irimi",
+    "irimi-sdk",
     "irimi-server",
-    "irimi-cli",
+    "irimi",
     "mypy>=1.18",
     "pytest>=8.4",
     "ruff>=0.14",

@@ -18,17 +18,18 @@ own `tests/`.
 
 ```
 packages/
-  sdk/        irimi: init, the decorators, HTTP interception, export to the server
+  sdk/        irimi-sdk (`import irimi`): init, the decorators, HTTP interception, export to
+              the server
   server/     the irimi server: ingest, assembled runs, the replay read, over a store
               (`StorageEngine`)
-  cli/        irimi runs | replay | diff, and starting a local server
+  cli/        irimi: irimi runs | replay | diff, and starting a local server
 ```
 
 - The SDK runs inside customers' production apps. It has as few dependencies as possible, never
   imports from `server` or `cli`, and supports older Python than the rest (3.10+; the rest 3.12+).
-- Only the SDK is published, as `irimi` on PyPI, so `pip install irimi` is the whole install.
-  `irimi-server` and `irimi-cli` are marked `Private :: Do Not Upload` until we decide how they
-  ship.
+- All three are published to PyPI at one shared version. `pip install irimi` is the whole
+  install: the CLI package is named `irimi` and depends on `irimi-sdk` and `irimi-server` at
+  exactly its own version. `pip install irimi-sdk` is the SDK alone, for production apps.
 - The CLI reaches the server only through the server's HTTP API, never through its storage.
 - The wire format is defined once and imported by both sides. Never copy a message shape.
 - New code goes in the package that owns the behaviour. Ask before adding a package.
@@ -95,10 +96,11 @@ Two rules that hold everywhere:
 - `uv sync` to install the workspace.
 - `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`,
   `uv run mypy --python-version 3.10 packages/sdk/src` and `uv run pytest` all pass before every
-  commit. CI runs the same, then builds the SDK wheel and installs it with plain `pip` on 3.10 and
-  3.14.
-- Releases: bump `version` in `packages/sdk/pyproject.toml`, merge to `main`, push a tag
-  `v<version>`. `release.yml` publishes to PyPI through trusted publishing.
+  commit. CI runs the same, then builds the wheels and installs them with plain `pip`:
+  `irimi-sdk` alone on 3.10 and 3.14, and all three on 3.12 and 3.14.
+- Releases: bump `version` in all three `pyproject.toml` files, and the `irimi-sdk==` and
+  `irimi-server==` pins beside them, merge to `main`, push a tag `v<version>`. `release.yml`
+  publishes all three to PyPI through trusted publishing.
 
 ## Git
 
