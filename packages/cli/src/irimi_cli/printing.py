@@ -2,8 +2,7 @@ import json
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
-from irimi_server.diff_documents import MARKS, CallReference, Diff, Pairing
-from irimi_server.json_diff import Change
+from irimi_server.diff_documents import MARKS, CallReference, ChangeEntry, Diff, Pairing
 from irimi_server.pages import Page
 from irimi_server.reader_documents import Node, RunSummary, RunTree
 
@@ -87,13 +86,13 @@ def _print_pairing(pairing: Pairing, depth: int) -> Iterator[str]:
         yield INDENT * (depth + 1) + _print_change(change)
 
 
-def _print_change(change: Change) -> str:
+def _print_change(change: ChangeEntry) -> str:
     path = change.candidate_path if change.candidate_path is not None else change.base_path
     printed_path = ".".join(str(step) for step in path or ())
     return _join_columns(printed_path, _print_change_values(change))
 
 
-def _print_change_values(change: Change) -> str:
+def _print_change_values(change: ChangeEntry) -> str:
     if change.kind != "replaced":
         return change.kind
     base, candidate = json.dumps(change.base), json.dumps(change.candidate)
