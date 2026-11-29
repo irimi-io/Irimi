@@ -168,12 +168,12 @@ class Exporter:
         if delivery.status != "delivered":
             self._drops.record(
                 len(batch),
-                f"irimi events were dropped: sending a batch to the store {delivery.status}",
+                f"irimi events were dropped: sending a batch to the server {delivery.status}",
             )
         elif delivery.refused_events:
             self._drops.record(
                 len(delivery.refused_events),
-                f"irimi events were dropped: the store refused {len(delivery.refused_events)}, "
+                f"irimi events were dropped: the server refused {len(delivery.refused_events)}, "
                 f"the first because {delivery.refused_events[0].reason}",
             )
 

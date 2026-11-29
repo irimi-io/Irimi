@@ -3,10 +3,19 @@ from __future__ import annotations
 import asyncio
 import functools
 import inspect
+import weakref
 from collections.abc import Awaitable, Callable
 from types import ModuleType
 from typing import Any
 
+from irimi._aiohttp_serving import (
+    ParserSettings,
+    ServedRequest,
+    ServingParts,
+    find_serving_parts,
+    read_parser_settings,
+    serve_response,
+)
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import Headers, OutboundCall, OutboundResponse
 from irimi._response_recording import ResponseRecording, end_without_response
@@ -32,6 +41,7 @@ READS_OF_BYTES = ("read", "readany", "readexactly", "readline", "readuntil")
 OWN_SLOTS = ("inner_reader", "recording")
 
 Middleware = Callable[[Any, Callable[[Any], Awaitable[Any]]], Awaitable[Any]]
+ChoosesMiddleware = Callable[[Any, dict[str, Any]], Middleware]
 
 
 class _BodyRecording:
@@ -84,32 +94,63 @@ def patch_aiohttp(library: ModuleType, interception: Interception) -> bool:
     reader_class = _build_recording_reader(library)
     if reader_class is None:
         return False
-    record_call = _build_recording_middleware(library, interception, reader_class)
-    library.ClientSession._request = _wrap_request(send_request, interception, record_call)
+    choose_middleware = _build_middleware_chooser(library, interception, reader_class)
+    if choose_middleware is None:
+        return False
+    library.ClientSession._request = _wrap_request(send_request, interception, choose_middleware)
     library.ClientResponse.close = _wrap_close(close_response, interception, reader_class)
     library.ClientResponse.release = _wrap_close(release_response, interception, reader_class)
     return True
 
 
+def _build_middleware_chooser(
+    library: ModuleType, interception: Interception, reader_class: type
+) -> ChoosesMiddleware | None:
+    record_call = _build_recording_middleware(library, interception, reader_class)
+    if not interception.is_shadow:
+
+        def choose_recording(session: Any, options: dict[str, Any]) -> Middleware:
+            return record_call
+
+        return choose_recording
+    serving_parts = find_serving_parts(library)
+    if serving_parts is None:
+        return None
+    build_serving = _build_serving_middleware(library, interception, reader_class, serving_parts)
+
+    def choose_serving(session: Any, options: dict[str, Any]) -> Middleware:
+        return build_serving(read_parser_settings(serving_parts, session, options))
+
+    return choose_serving
+
+
 def _wrap_request(
-    send_request: Callable[..., Awaitable[Any]], interception: Interception, record_call: Middleware
+    send_request: Callable[..., Awaitable[Any]],
+    interception: Interception,
+    choose_middleware: ChoosesMiddleware,
 ) -> Callable[..., Awaitable[Any]]:
     @functools.wraps(send_request)
     async def _request(session: Any, *arguments: Any, **options: Any) -> Any:
-        recorded_options = _add_middleware(session, options, record_call, interception)
+        recorded_options = _add_middleware(session, options, choose_middleware, interception)
         return await send_request(session, *arguments, **recorded_options)
 
     return _request
 
 
 def _add_middleware(
-    session: Any, options: dict[str, Any], record_call: Middleware, interception: Interception
+    session: Any,
+    options: dict[str, Any],
+    choose_middleware: ChoosesMiddleware,
+    interception: Interception,
 ) -> dict[str, Any]:
     try:
         given_middlewares = options.get("middlewares")
         middlewares = session._middlewares if given_middlewares is None else given_middlewares
+        record_call = choose_middleware(session, options)
         return {**options, "middlewares": (*middlewares, record_call)}
     except Exception:
+        if interception.is_shadow:
+            raise
         interception.report_failure("record a call made through aiohttp")
         return options
 
@@ -119,15 +160,53 @@ def _build_recording_middleware(
 ) -> Middleware:
     async def record_call(request: Any, send_request: Callable[[Any], Awaitable[Any]]) -> Any:
         open_call = await _begin_call(interception, request, library)
-        try:
-            response = await send_request(request)
-        except BaseException as error:
-            end_without_response(interception, open_call, error)
-            raise
-        _record_response(interception, open_call, response, reader_class)
-        return response
+        return await _send_and_record(interception, open_call, request, send_request, reader_class)
 
     return record_call
+
+
+def _build_serving_middleware(
+    library: ModuleType,
+    interception: Interception,
+    reader_class: type,
+    serving_parts: ServingParts,
+) -> Callable[[ParserSettings], Middleware]:
+    def build_middleware(settings: ParserSettings) -> Middleware:
+        async def serve_or_record_call(
+            request: Any, send_request: Callable[[Any], Awaitable[Any]]
+        ) -> Any:
+            open_call = await _begin_call(interception, request, library)
+            if open_call is not None and open_call.served_response is not None:
+                return serve_response(
+                    serving_parts,
+                    interception,
+                    open_call,
+                    open_call.served_response,
+                    ServedRequest(request, settings),
+                )
+            return await _send_and_record(
+                interception, open_call, request, send_request, reader_class
+            )
+
+        return serve_or_record_call
+
+    return build_middleware
+
+
+async def _send_and_record(
+    interception: Interception,
+    open_call: OpenCall | None,
+    request: Any,
+    send_request: Callable[[Any], Awaitable[Any]],
+    reader_class: type,
+) -> Any:
+    try:
+        response = await send_request(request)
+    except BaseException as error:
+        end_without_response(interception, open_call, error)
+        raise
+    _record_response(interception, open_call, response, reader_class)
+    return response
 
 
 async def _begin_call(
@@ -136,8 +215,7 @@ async def _begin_call(
     try:
         call = await _translate_request(request, library)
     except Exception:
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
 
 
@@ -170,9 +248,12 @@ def _record_response(
         recording = ResponseRecording(interception, open_call, translated)
         if has_body_to_read:
             response.content = reader_class(content, _BodyRecording(content, recording))
+            if interception.is_shadow:
+                weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
         else:
             recording.end(was_read_to_end=True, error=None)
     except Exception:
+        interception.release_live_call(open_call)
         interception.report_failure("record an outbound response")
 
 

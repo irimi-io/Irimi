@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
+from typing import TypeVar
 
 from irimi._bodies import BodyCopy, CopiedBody
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import CallOutcome, OutboundResponse
+
+BuiltResponse = TypeVar("BuiltResponse")
 
 
 class ResponseRecording:
@@ -41,6 +45,7 @@ class ResponseRecording:
                 error=error,
             )
         except Exception:
+            self._interception.release_live_call(self._open_call)
             self._interception.report_failure("take the copy of an outbound response body")
             return
         self._interception.end(self._open_call, outcome)
@@ -55,3 +60,15 @@ def end_without_response(
 ) -> None:
     outcome = CallOutcome(response=None, body=None, was_read_to_end=False, error=error)
     interception.end(open_call, outcome)
+
+
+def serve_built_response(
+    interception: Interception, open_call: OpenCall, build_response: Callable[[], BuiltResponse]
+) -> BuiltResponse:
+    try:
+        response = build_response()
+    except BaseException as error:
+        end_without_response(interception, open_call, error)
+        raise
+    interception.end_served(open_call)
+    return response

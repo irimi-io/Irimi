@@ -2,29 +2,39 @@ from __future__ import annotations
 
 import functools
 import inspect
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from types import ModuleType
 from typing import Any
 
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import Headers, OutboundCall, OutboundResponse
-from irimi._response_recording import ResponseRecording, end_without_response
+from irimi._recorded_calls import RecordedResponse
+from irimi._response_recording import (
+    ResponseRecording,
+    end_without_response,
+    serve_built_response,
+)
 
 TRANSPORT_METHODS = (
     "HTTPTransport.handle_request",
     "AsyncHTTPTransport.handle_async_request",
 )
-PATCH_TARGETS = (
+RECORDING_TARGETS = (
     *TRANSPORT_METHODS,
     "SyncByteStream",
     "AsyncByteStream",
     "ByteStream",
     "RequestNotRead",
 )
+SERVING_TARGETS = ("Response",)
 
 
 def patch_httpx(library: ModuleType, interception: Interception) -> bool:
-    if not all(_find_attribute(library, path) is not None for path in PATCH_TARGETS):
+    targets = (
+        (*RECORDING_TARGETS, *SERVING_TARGETS) if interception.is_shadow else RECORDING_TARGETS
+    )
+    if not all(_find_attribute(library, path) is not None for path in targets):
         return False
     if not all(_takes_one_request(_find_attribute(library, path)) for path in TRANSPORT_METHODS):
         return False
@@ -48,6 +58,9 @@ def _wrap_sync_transport(
     @functools.wraps(send_request)
     def handle_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
+        if open_call is not None and open_call.served_response is not None:
+            served = open_call.served_response
+            return _serve_response(interception, open_call, served, request, library)
         try:
             response = send_request(transport, request)
         except BaseException as error:
@@ -76,6 +89,9 @@ def _wrap_async_transport(
     @functools.wraps(send_request)
     async def handle_async_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
+        if open_call is not None and open_call.served_response is not None:
+            served = open_call.served_response
+            return _serve_response(interception, open_call, served, request, library)
         try:
             response = await send_request(transport, request)
         except BaseException as error:
@@ -91,9 +107,26 @@ def _begin_call(interception: Interception, request: Any, library: ModuleType) -
     try:
         call = _translate_request(request, library)
     except Exception:
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
+
+
+def _serve_response(
+    interception: Interception,
+    open_call: OpenCall,
+    served: RecordedResponse,
+    request: Any,
+    library: ModuleType,
+) -> Any:
+    def build_response() -> Any:
+        return library.Response(
+            served.status,
+            headers=list(served.headers),
+            stream=library.ByteStream(served.body),
+            request=request,
+        )
+
+    return serve_built_response(interception, open_call, build_response)
 
 
 def _record_response(
@@ -104,7 +137,10 @@ def _record_response(
     try:
         recording = ResponseRecording(interception, open_call, _translate_response(response))
         response.stream = stream_class(response.stream, recording)
+        if interception.is_shadow:
+            weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
     except Exception:
+        interception.release_live_call(open_call)
         interception.report_failure("record an outbound response")
 
 

@@ -3,13 +3,13 @@ members = ["packages/*"]
 
 [tool.uv.sources]
 irimi = { workspace = true }
-irimi-store = { workspace = true }
+irimi-server = { workspace = true }
 irimi-cli = { workspace = true }
 
 [dependency-groups]
 dev = [
     "irimi",
-    "irimi-store",
+    "irimi-server",
     "irimi-cli",
     "mypy>=1.18",
     "pytest>=8.4",
@@ -38,7 +38,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ERA", "PT", "RET", "PTH"
 [tool.mypy]
 strict = true
 files = ["packages"]
-mypy_path = ["packages/sdk/src", "packages/store/src", "packages/cli/src"]
+mypy_path = ["packages/sdk/src", "packages/server/src", "packages/cli/src"]
 explicit_package_bases = true
 
 [tool.pytest.ini_options]

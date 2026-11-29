@@ -75,7 +75,7 @@ import tracemalloc
 import urllib3
 import irimi
 
-irimi.init(store_url=os.environ["STORE_URL"])
+irimi.init(server_url=os.environ["SERVER_URL"])
 report = bytearray(b"x") * (48 * 1024 * 1024)
 
 def upload_report():
@@ -94,7 +94,7 @@ import aiohttp
 import irimi
 
 aiohttp.StreamReader.read_into = lambda reader, buffer: 0
-print(irimi.init(store_url=os.environ["STORE_URL"]).unpatched)
+print(irimi.init(server_url=os.environ["SERVER_URL"]).unpatched)
 
 async def main():
     async with aiohttp.ClientSession() as session:
@@ -138,7 +138,7 @@ def handle_ticket():
 def measure(text):
     return len(text)
 
-irimi.init(store_url=os.environ["STORE_URL"])
+irimi.init(server_url=os.environ["SERVER_URL"])
 threading.settrace(record_a_call_inside_each_step_of_irimi)
 sys.settrace(record_a_call_inside_each_step_of_irimi)
 print(handle_ticket())
@@ -180,10 +180,10 @@ def test_importing_irimi_does_not_load_the_modules_only_sending_needs() -> None:
     assert "'importlib.metadata'" not in loaded
 
 
-def test_events_still_queued_at_exit_are_sent(fake_store: Any) -> None:
-    output = run_app("irimi.init()", IRIMI_STORE_URL=fake_store.url, IRIMI_ENVIRONMENT="staging")
+def test_events_still_queued_at_exit_are_sent(fake_server: Any) -> None:
+    output = run_app("irimi.init()", IRIMI_SERVER_URL=fake_server.url, IRIMI_ENVIRONMENT="staging")
 
-    events = fake_store.take_events()
+    events = fake_server.take_events()
 
     assert output == "ch_123\n"
     assert [event["type"] for event in events] == ["start", "start", "end", "end"]
@@ -191,17 +191,32 @@ def test_events_still_queued_at_exit_are_sent(fake_store: Any) -> None:
 
 
 @pytest.mark.parametrize("setup", ["", "irimi.init()"])
-def test_without_a_store_the_app_runs_as_before(setup: str) -> None:
+def test_without_a_server_the_app_runs_as_before(setup: str) -> None:
     assert run_app(setup, teardown="print(irimi.flush())") == "ch_123\nTrue\n"
+
+
+@pytest.mark.parametrize("allowed", ["None", "['psycopg', 7]", "7"])
+def test_an_unusable_replay_only_argument_does_not_stop_recording(
+    fake_server: Any, allowed: str
+) -> None:
+    output = run_app(
+        f"irimi.init(server_url={fake_server.url!r}, dangerously_allow_unpatched={allowed})",
+        teardown="print(irimi.flush())",
+    )
+
+    events = fake_server.take_events()
+
+    assert output == "ch_123\nTrue\n"
+    assert [event["type"] for event in events] == ["start", "start", "end", "end"]
 
 
 @pytest.mark.parametrize(
     "answer", [b'{"refused": [{"index": 0, "reason": "events[0].id: missing"}]}', b"<html>"]
 )
-def test_events_the_store_did_not_keep_count_as_not_sent(fake_store: Any, answer: bytes) -> None:
-    fake_store.answer = answer
+def test_events_the_server_did_not_keep_count_as_not_sent(fake_server: Any, answer: bytes) -> None:
+    fake_server.answer = answer
 
-    output = run_app(f"irimi.init(store_url={fake_store.url!r})", teardown="print(irimi.flush())")
+    output = run_app(f"irimi.init(server_url={fake_server.url!r})", teardown="print(irimi.flush())")
 
     assert output == "ch_123\nFalse\n"
 
@@ -223,9 +238,9 @@ print(irimi.flush())
 """
 
 
-def test_a_call_that_could_not_be_recorded_counts_as_not_sent(fake_store: Any) -> None:
+def test_a_call_that_could_not_be_recorded_counts_as_not_sent(fake_server: Any) -> None:
     output = run_app(
-        f"irimi.init(store_url={fake_store.url!r})", teardown=CALL_THAT_CANNOT_BE_RECORDED
+        f"irimi.init(server_url={fake_server.url!r})", teardown=CALL_THAT_CANNOT_BE_RECORDED
     )
 
     assert output == "ch_123\nraised unchanged\nFalse\n"
@@ -253,14 +268,14 @@ print(irimi.flush())
 
 
 def test_an_object_whose_fields_cannot_be_read_is_recorded_by_its_type_and_still_sent(
-    fake_store: Any,
+    fake_server: Any,
 ) -> None:
     output = run_app(
-        f"irimi.init(store_url={fake_store.url!r})", teardown=OBJECT_THAT_CANNOT_BE_READ
+        f"irimi.init(server_url={fake_server.url!r})", teardown=OBJECT_THAT_CANNOT_BE_READ
     )
 
     session = {"$irimi": "unserialisable", "type": "__main__.Session"}
-    *_, run_start, run_end = fake_store.take_events()
+    *_, run_start, run_end = fake_server.take_events()
 
     assert output == "ch_123\nada\nTrue\n"
     assert run_start["input"]["args"] == [session, "kept"]
@@ -285,16 +300,16 @@ print(irimi.flush())
 """
 
 
-def test_events_beyond_the_memory_limit_are_dropped_and_counted(fake_store: Any) -> None:
-    fake_store.hold_answers()
+def test_events_beyond_the_memory_limit_are_dropped_and_counted(fake_server: Any) -> None:
+    fake_server.hold_answers()
 
     output = run_app(
-        f"irimi.init(store_url={fake_store.url!r})",
+        f"irimi.init(server_url={fake_server.url!r})",
         teardown=TWO_RUNS_TOO_LARGE_TO_WAIT_TOGETHER,
-        RELEASE_URL=fake_store.release_url,
+        RELEASE_URL=fake_server.release_url,
     )
 
-    starts = [event for event in fake_store.take_events() if event.get("name") == "measure"]
+    starts = [event for event in fake_server.take_events() if event.get("name") == "measure"]
 
     assert output == "ch_123\nFalse\n"
     assert len(starts) == 1
@@ -316,12 +331,12 @@ print(irimi.flush())
 
 
 def test_large_calls_are_sent_in_batches_no_larger_than_the_limit(
-    fake_store: Any, upstream: Any
+    fake_server: Any, upstream: Any
 ) -> None:
     upstream.set_answer("/export", chunks=[b"x" * THREE_MEGABYTES])
 
     output = run_app(
-        f"irimi.init(store_url={fake_store.url!r})",
+        f"irimi.init(server_url={fake_server.url!r})",
         teardown=SIX_LARGE_ANSWERS,
         UPSTREAM_URL=upstream.url,
     )
@@ -332,17 +347,17 @@ def test_large_calls_are_sent_in_batches_no_larger_than_the_limit(
             for event in batch["events"]
             if "body" in event.get("response", {})
         ]
-        for batch in fake_store.batches
+        for batch in fake_server.batches
     ]
 
     assert output.endswith("True\n")
-    assert len(fake_store.batches) >= 2
+    assert len(fake_server.batches) >= 2
     assert sum(map(len, body_sizes_per_batch)) == 6
     for body_sizes in body_sizes_per_batch:
         assert sum(body_sizes) <= BATCH_SIZE_LIMIT or len(body_sizes) == 1
 
 
-REQUESTS_FLUSHED_WHILE_THE_STORE_HANGS = """
+REQUESTS_FLUSHED_WHILE_THE_SERVER_HANGS = """
 import os
 import urllib.request
 
@@ -354,16 +369,16 @@ print(irimi.flush())
 """
 
 
-def test_flushes_that_timed_out_do_not_split_what_is_sent_afterwards(fake_store: Any) -> None:
-    fake_store.hold_answers()
+def test_flushes_that_timed_out_do_not_split_what_is_sent_afterwards(fake_server: Any) -> None:
+    fake_server.hold_answers()
 
     output = run_app(
-        f"irimi.init(store_url={fake_store.url!r})",
-        teardown=REQUESTS_FLUSHED_WHILE_THE_STORE_HANGS,
-        RELEASE_URL=fake_store.release_url,
+        f"irimi.init(server_url={fake_server.url!r})",
+        teardown=REQUESTS_FLUSHED_WHILE_THE_SERVER_HANGS,
+        RELEASE_URL=fake_server.release_url,
     )
 
-    events_per_batch = [len(batch["events"]) for batch in fake_store.batches]
+    events_per_batch = [len(batch["events"]) for batch in fake_server.batches]
 
     assert output == "ch_123\nFalse\nFalse\nFalse\nTrue\n"
     assert sum(events_per_batch) == 16
@@ -371,15 +386,15 @@ def test_flushes_that_timed_out_do_not_split_what_is_sent_afterwards(fake_store:
 
 
 def test_a_call_recorded_while_irimi_is_recording_another_neither_blocks_nor_is_miscounted(
-    fake_store: Any, upstream: Any
+    fake_server: Any, upstream: Any
 ) -> None:
     output = run_script(
         CALLS_RECORDED_INSIDE_EVERY_STEP_OF_IRIMI,
-        STORE_URL=fake_store.url,
+        SERVER_URL=fake_server.url,
         UPSTREAM_URL=upstream.url,
     )
 
-    events = fake_store.take_events()
+    events = fake_server.take_events()
     starts = [event for event in events if event["type"] == "start"]
     started = Counter(start["span_id"] for start in starts)
     ended = Counter(event["span_id"] for event in events if event["type"] == "end")
@@ -397,22 +412,22 @@ def test_a_call_recorded_while_irimi_is_recording_another_neither_blocks_nor_is_
         assert sorted(numbers) == list(range(len(numbers)))
 
 
-def test_an_unreachable_store_never_affects_the_app(unused_url: str) -> None:
-    output = run_app(f"irimi.init(store_url={unused_url!r})", teardown="print(irimi.flush())")
+def test_an_unreachable_server_never_affects_the_app(unused_url: str) -> None:
+    output = run_app(f"irimi.init(server_url={unused_url!r})", teardown="print(irimi.flush())")
 
     assert output == "ch_123\nFalse\n"
 
 
 @pytest.mark.parametrize("app", [OUTBOUND_APP, AIOHTTP_APP])
 def test_a_client_made_before_init_and_a_library_imported_after_it_are_both_recorded(
-    fake_store: Any, upstream: Any, app: str
+    fake_server: Any, upstream: Any, app: str
 ) -> None:
     output = run_script(
-        app.format(setup=f"irimi.init(store_url={fake_store.url!r})"),
+        app.format(setup=f"irimi.init(server_url={fake_server.url!r})"),
         UPSTREAM_URL=upstream.url,
     )
 
-    call_starts = [event for event in fake_store.take_events() if event.get("kind") == "http"]
+    call_starts = [event for event in fake_server.take_events() if event.get("kind") == "http"]
 
     assert output == '{"ok": true}\n' * 3 + "True\n"
     assert [start["name"] for start in call_starts] == [
@@ -427,11 +442,11 @@ def test_a_client_made_before_init_and_a_library_imported_after_it_are_both_reco
     [
         ("", True),
         ("irimi.init()", True),
-        ("irimi.init(store_url=os.environ['UNUSED_URL'])", False),
+        ("irimi.init(server_url=os.environ['UNUSED_URL'])", False),
     ],
 )
 @pytest.mark.parametrize("app", [OUTBOUND_APP, AIOHTTP_APP])
-def test_outbound_calls_reach_the_app_unchanged_whatever_the_store_does(
+def test_outbound_calls_reach_the_app_unchanged_whatever_the_server_does(
     upstream: Any, unused_url: str, setup: str, is_flushed: bool, app: str
 ) -> None:
     output = run_script(app.format(setup=setup), UPSTREAM_URL=upstream.url, UNUSED_URL=unused_url)
@@ -440,9 +455,9 @@ def test_outbound_calls_reach_the_app_unchanged_whatever_the_store_does(
 
 
 def test_an_aiohttp_irimi_does_not_know_is_left_unpatched_and_works(
-    fake_store: Any, upstream: Any
+    fake_server: Any, upstream: Any
 ) -> None:
-    output = run_script(UNKNOWN_AIOHTTP_APP, STORE_URL=fake_store.url, UPSTREAM_URL=upstream.url)
+    output = run_script(UNKNOWN_AIOHTTP_APP, SERVER_URL=fake_server.url, UPSTREAM_URL=upstream.url)
 
     assert "'aiohttp'" in output.splitlines()[0]
     assert output.splitlines()[1] == '{"ok": true}'
@@ -457,13 +472,15 @@ def test_an_aiohttp_irimi_does_not_know_is_left_unpatched_and_works(
     ids=["outside a workflow", "inside a workflow"],
 )
 def test_a_large_request_body_is_not_copied_beyond_what_is_recorded(
-    fake_store: Any, upstream: Any, upload: str, flags: list[str], recorded_size: int
+    fake_server: Any, upstream: Any, upload: str, flags: list[str], recorded_size: int
 ) -> None:
     output = run_script(
-        LARGE_UPLOAD_APP.format(upload=upload), STORE_URL=fake_store.url, UPSTREAM_URL=upstream.url
+        LARGE_UPLOAD_APP.format(upload=upload),
+        SERVER_URL=fake_server.url,
+        UPSTREAM_URL=upstream.url,
     )
 
-    (call_start,) = [event for event in fake_store.take_events() if event.get("kind") == "http"]
+    (call_start,) = [event for event in fake_server.take_events() if event.get("kind") == "http"]
 
     assert output == "200\nTrue\nTrue\n"
     assert call_start["flags"] == flags
