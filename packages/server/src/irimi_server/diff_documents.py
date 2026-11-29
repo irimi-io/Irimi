@@ -31,6 +31,7 @@ Mark = Literal["same", "changed", "new", "missing"]
 MARKS: tuple[Mark, ...] = get_args(Mark)
 
 DIFF = "diff"
+DIFF_REQUEST = "diff request"
 DIFF_VERSION_KEY = "diff_version"
 VERDICT = "verdict"
 PAIRINGS = "pairings"
@@ -45,6 +46,12 @@ IS_WRITE = "is_write"
 CHANGES = "changes"
 BASE_PATH = "base_path"
 CANDIDATE_PATH = "candidate_path"
+
+
+@dataclass(frozen=True)
+class DiffRequest:
+    base_run_id: str
+    candidate_run_id: str
 
 
 @dataclass(frozen=True)
@@ -98,6 +105,18 @@ class Diff:
     pairings: tuple[Pairing, ...]
 
 
+def write_diff_request(request: DiffRequest) -> dict[str, JsonValue]:
+    return {BASE: request.base_run_id, CANDIDATE: request.candidate_run_id}
+
+
+def parse_diff_request(document: JsonValue) -> DiffRequest:
+    request = read_object(document, DIFF_REQUEST)
+    return DiffRequest(
+        base_run_id=_read_run_id(request, BASE),
+        candidate_run_id=_read_run_id(request, CANDIDATE),
+    )
+
+
 def write_diff(diff: Diff) -> dict[str, JsonValue]:
     pairings: list[JsonValue] = [_write_pairing(pairing) for pairing in diff.pairings]
     return {
@@ -124,6 +143,13 @@ def parse_diff(document: JsonValue) -> Diff:
             for place, pairing in enumerate(pairings)
         ),
     )
+
+
+def _read_run_id(request: dict[str, JsonValue], side: str) -> str:
+    run_id = read_string(request, side, DIFF_REQUEST)
+    if not run_id:
+        raise ReaderDocumentError(f"{DIFF_REQUEST}.{side}: expected a run id")
+    return run_id
 
 
 def _write_run_reference(run: RunReference) -> dict[str, JsonValue]:
