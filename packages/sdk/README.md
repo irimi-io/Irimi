@@ -25,6 +25,9 @@ irimi replay <run id>
 irimi runs <new run id>
 ```
 
+`irimi replay <run id> --diff` ends by printing how the replay differs from the recorded run,
+call by call, as `irimi diff <run id> <new run id>` does.
+
 The `irimi` command comes from the irimi command line, which is not published yet:
 `pip install irimi` does not install it.
 

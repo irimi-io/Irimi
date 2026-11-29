@@ -205,6 +205,31 @@ def test_a_recorded_run_is_replayed_against_changed_code_without_sending_its_wri
     ]
 
 
+def test_a_replay_can_end_with_the_diff_of_the_recorded_run_and_the_replay(
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    write_app(tmp_path, note="v1", result="Refund issued")
+    record(local_server_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
+    run_id = newest_run_id(local_server_url, run_irimi)
+    write_app(tmp_path, note="v2", result="Refund issued again")
+
+    replayed = run_irimi(local_server_url, "replay", run_id, "--diff", cwd=tmp_path)
+    replay_id = newest_run_id(local_server_url, run_irimi)
+    shown = run_irimi(local_server_url, "diff", run_id, replay_id)
+
+    assert (replayed.returncode, replayed.stderr) == (0, "")
+    assert replayed.stdout == (
+        f"replayed {run_id} as {replay_id}\nirimi runs {replay_id} shows it\n\n" + shown.stdout
+    )
+    assert shown.stdout.splitlines()[1:5] == [
+        "input  same",
+        "output  changed",
+        "writes  changed",
+        "calls  3 same, 2 changed, 0 new, 0 missing",
+    ]
+    assert '    input.args.1  "v1" -> "v2"' in shown.stdout
+
+
 def test_a_workflow_that_raises_in_the_replay_is_recorded_and_exits_zero(
     local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:

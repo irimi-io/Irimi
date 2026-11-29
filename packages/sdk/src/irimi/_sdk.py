@@ -27,6 +27,7 @@ logger = logging.getLogger("irimi")
 
 SERVER_URL_VARIABLE = "IRIMI_SERVER_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
+REPLAY_RESULT_VARIABLE = "IRIMI_REPLAY_RESULT_PATH"
 IGNORED_CLIENT_NAME_WARNING = (
     "irimi.init ignored a dangerously_allow_unpatched value that is not a client name"
 )

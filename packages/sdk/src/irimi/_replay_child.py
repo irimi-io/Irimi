@@ -12,7 +12,7 @@ from pathlib import Path
 from irimi._rebuilding import RebuildError, rebuild
 from irimi._replay_proxy import LiveCalls, catch_escaping_calls
 from irimi._replay_refusals import ReplayRefusal
-from irimi._sdk import SDK, SERVER_URL_VARIABLE, flush
+from irimi._sdk import REPLAY_RESULT_VARIABLE, SDK, SERVER_URL_VARIABLE, flush
 from irimi._unpatched_clients import (
     forget_libraries_only_irimi_loaded,
     refuse_unallowed_clients,
@@ -67,6 +67,12 @@ def main(environment_variables: Mapping[str, str], working_directory: Path) -> i
             "so the replay recorded no run"
         )
     new_run = runs_started_by_the_call[0]
+    result_path = environment_variables.get(REPLAY_RESULT_VARIABLE)
+    if result_path:
+        try:
+            Path(result_path).write_text(new_run)
+        except OSError as error:
+            return _fail(f"the replay ran as {new_run}, but its id could not be written: {error}")
     print(f"replayed {recorded_run.trace_id} as {new_run}")
     print(f"irimi runs {new_run} shows it")
     return 0

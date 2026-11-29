@@ -19,6 +19,9 @@ irimi replay <run id>
 irimi runs <new run id>
 ```
 
+`irimi replay <run id> --diff` ends by printing how the replay differs from the recorded run,
+call by call, as `irimi diff <run id> <new run id>` does.
+
 [`packages/sdk/README.md`](packages/sdk/README.md) says which calls are answered from the
 recording, which are faked, which are sent for real, and which writes a replay cannot stop.
 

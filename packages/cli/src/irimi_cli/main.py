@@ -54,7 +54,7 @@ def _run_command(options: argparse.Namespace) -> int:
         print(f"no server address: pass --server-url or set {SERVER_URL_VARIABLE}", file=sys.stderr)
         return USAGE_ERROR
     if options.command == "replay":
-        return replay_run(server_url, options.run_id, options.allowed_unpatched, os.environ)
+        return _replay(server_url, options.run_id, options.allowed_unpatched, options.diff)
     if options.command == "diff":
         return _show_diff(server_url, options.base_run_id, options.candidate_run_id, options.json)
     if options.run_id is None:
@@ -82,6 +82,11 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="allowed_unpatched",
         metavar="NAME",
         help="run even with this client loaded, which irimi cannot intercept; repeatable",
+    )
+    replay.add_argument(
+        "--diff",
+        action="store_true",
+        help="then print the diff of the recorded run and the replay",
     )
     replay.add_argument("--server-url", help=f"the server's address, else {SERVER_URL_VARIABLE}")
     diff = commands.add_parser("diff", help="compare two runs call by call")
@@ -117,6 +122,16 @@ def _show_run(server_url: str, run_id: str, as_json: bool) -> int:
     if as_json:
         return _write_document(document)
     return _write_text(_print_answer(server_url, document, parse_run, print_run_tree))
+
+
+def _replay(
+    server_url: str, run_id: str, allowed_unpatched: Sequence[str], is_diff_asked: bool
+) -> int:
+    result = replay_run(server_url, run_id, allowed_unpatched, os.environ)
+    if not is_diff_asked or result.exit_code != 0 or result.replay_run_id is None:
+        return result.exit_code
+    _write_text("")
+    return _show_diff(server_url, run_id, result.replay_run_id, as_json=False)
 
 
 def _show_diff(server_url: str, base_run_id: str, candidate_run_id: str, as_json: bool) -> int:
