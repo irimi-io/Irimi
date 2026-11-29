@@ -7,6 +7,10 @@ a prompt, code) with every write faked, and see how the two runs differ.
 pip install irimi
 ```
 
+This installs the SDK, the `irimi` command and the irimi server, and needs Python 3.12 or newer.
+An app that only records can `pip install irimi-sdk` instead: the SDK alone, with no dependencies,
+on Python 3.10 or newer.
+
 Early development: the rebuild is not released yet.
 
 ## Replay a run
