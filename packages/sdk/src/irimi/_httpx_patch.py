@@ -8,6 +8,7 @@ from typing import Any
 
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import Headers, OutboundCall, OutboundResponse
+from irimi._recorded_calls import RecordedResponse
 from irimi._response_recording import ResponseRecording, end_without_response
 
 TRANSPORT_METHODS = (
@@ -19,6 +20,7 @@ PATCH_TARGETS = (
     "SyncByteStream",
     "AsyncByteStream",
     "ByteStream",
+    "Response",
     "RequestNotRead",
 )
 
@@ -48,6 +50,8 @@ def _wrap_sync_transport(
     @functools.wraps(send_request)
     def handle_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
+        if open_call is not None and open_call.served_response is not None:
+            return _serve_response(interception, open_call, request, library)
         try:
             response = send_request(transport, request)
         except BaseException as error:
@@ -76,6 +80,8 @@ def _wrap_async_transport(
     @functools.wraps(send_request)
     async def handle_async_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
+        if open_call is not None and open_call.served_response is not None:
+            return _serve_response(interception, open_call, request, library)
         try:
             response = await send_request(transport, request)
         except BaseException as error:
@@ -91,9 +97,39 @@ def _begin_call(interception: Interception, request: Any, library: ModuleType) -
     try:
         call = _translate_request(request, library)
     except Exception:
+        if interception.is_shadow:
+            return interception.fake_undescribed_call()
         interception.report_failure("read an outbound request")
         return None
     return interception.begin(call)
+
+
+def _serve_response(
+    interception: Interception,
+    open_call: OpenCall,
+    request: Any,
+    library: ModuleType,
+) -> Any:
+    try:
+        response = _build_served_response(open_call.served_response, request, library)
+    except BaseException as error:
+        end_without_response(interception, open_call, error)
+        raise
+    interception.end_served(open_call)
+    return response
+
+
+def _build_served_response(
+    served: RecordedResponse | None, request: Any, library: ModuleType
+) -> Any:
+    if served is None:
+        raise TypeError("a call with no served response cannot be served")
+    return library.Response(
+        served.status,
+        headers=list(served.headers),
+        stream=library.ByteStream(served.body),
+        request=request,
+    )
 
 
 def _record_response(

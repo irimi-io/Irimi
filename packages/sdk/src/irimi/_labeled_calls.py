@@ -23,6 +23,7 @@ class RunSettings:
     environment: str | None
     version: str | None
     commit: str | None
+    replay_source_run: str | None = None
 
 
 def describe_start(
@@ -65,10 +66,12 @@ def _describe_root(
         if value is not None
     }
     fields: dict[str, JsonValue] = {
-        field_names.MODE: "normal",
+        field_names.MODE: "normal" if settings.replay_source_run is None else "shadow",
         field_names.STARTED_BY: {"kind": "decorated_function", "import_path": label.import_path},
         field_names.DEPLOYMENT: deployment,
     }
+    if settings.replay_source_run is not None:
+        fields[field_names.REPLAY] = {field_names.SOURCE_RUN: settings.replay_source_run}
     if settings.environment is not None:
         fields[field_names.ENVIRONMENT] = settings.environment
     if not is_input_complete:

@@ -15,10 +15,15 @@ from irimi._exporter import Exporter
 from irimi._git import find_commit
 from irimi._interception import Interception
 from irimi._labeled_calls import RunSettings
-from irimi._patching import patch_installed_libraries
+from irimi._patching import PatchReport, patch_installed_libraries
+from irimi._recorded_calls import NotReplayableError, RecordedRun, read_recorded_run
 from irimi._recording import Recorder
+from irimi._recording_loader import ReplayRefusal, load_recorded_events
+from irimi._replay_decisions import Decides, ReplayDecider
 
 logger = logging.getLogger("irimi")
+
+REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
 
 
 @dataclass(frozen=True)
@@ -42,10 +47,18 @@ class InitArguments:
     environment: str | None
 
 
+class Replay:
+    def __init__(self, source_run: str, decider: Decides) -> None:
+        self.source_run = source_run
+        self.decider = decider
+        self.started_runs: list[str] = []
+
+
 @dataclass(frozen=True)
 class Recording:
     recorder: Recorder
     settings: RunSettings
+    replay: Replay | None = None
 
 
 NORMAL_RUN = InitResult(mode="normal", patched=(), unpatched=())
@@ -68,6 +81,8 @@ class Sdk:
         working_directory: Path,
     ) -> InitResult:
         with self._lock:
+            if self._is_replaying:
+                return self._first_result
             if self._first_arguments is not None:
                 if arguments != self._first_arguments:
                     logger.warning("irimi.init was called again with different arguments; ignored")
@@ -77,6 +92,31 @@ class Sdk:
                 arguments, environment_variables, working_directory
             )
             return self._first_result
+
+    def start_replay(
+        self, environment_variables: Mapping[str, str], working_directory: Path
+    ) -> RecordedRun:
+        with self._lock:
+            if self._is_replaying or self._first_arguments is not None:
+                raise ReplayRefusal("irimi was initialised before the replay started.")
+            destination = Destination(
+                store_url=_require(environment_variables, "IRIMI_STORE_URL"),
+                api_key=environment_variables.get("IRIMI_API_KEY"),
+            )
+            source_run = _require(environment_variables, REPLAY_RUN_VARIABLE)
+            recorded_run = _read_replayable_run(destination, source_run)
+            settings = RunSettings(
+                environment=environment_variables.get("IRIMI_ENVIRONMENT"),
+                version=environment_variables.get("IRIMI_VERSION"),
+                commit=find_commit(working_directory),
+                replay_source_run=source_run,
+            )
+            replay = Replay(source_run, ReplayDecider(recorded_run.calls))
+            report = self._record_runs(destination, settings, replay)
+            self._first_result = InitResult(
+                mode="shadow", patched=report.patched, unpatched=report.unpatched
+            )
+            return recorded_run
 
     def flush(self, timeout: float | None) -> bool:
         is_drained = self._exporter is None or self._exporter.flush(timeout)
@@ -112,11 +152,37 @@ class Sdk:
             version=arguments.version or environment_variables.get("IRIMI_VERSION"),
             commit=find_commit(working_directory),
         )
+        report = self._record_runs(destination, settings, None)
+        return InitResult(mode="normal", patched=report.patched, unpatched=report.unpatched)
+
+    def _record_runs(
+        self, destination: Destination, settings: RunSettings, replay: Replay | None
+    ) -> PatchReport:
         self._exporter = Exporter(StoreClient(destination).send_batch, self._drops)
         recorder = Recorder(self._exporter.enqueue, time.time_ns)
-        self.recording = Recording(recorder, settings)
-        report = patch_installed_libraries(Interception(recorder, self.report_failure))
-        return InitResult(mode="normal", patched=report.patched, unpatched=report.unpatched)
+        decider = replay.decider if replay is not None else None
+        report = patch_installed_libraries(Interception(recorder, self.report_failure, decider))
+        self.recording = Recording(recorder, settings, replay)
+        return report
+
+    @property
+    def _is_replaying(self) -> bool:
+        return self.recording is not None and self.recording.replay is not None
+
+
+def _require(environment_variables: Mapping[str, str], name: str) -> str:
+    value = environment_variables.get(name)
+    if not value:
+        raise ReplayRefusal(f"A replay needs {name} to be set.")
+    return value
+
+
+def _read_replayable_run(destination: Destination, source_run: str) -> RecordedRun:
+    events = load_recorded_events(destination, source_run)
+    try:
+        return read_recorded_run(events)
+    except NotReplayableError as error:
+        raise ReplayRefusal(f"Run {source_run} cannot be replayed. {error}") from error
 
 
 SDK = Sdk()
