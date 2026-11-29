@@ -36,7 +36,7 @@ def refusal_naming(names: str) -> str:
 def refusal_of_unpatchable(library: str) -> str:
     return (
         f"irimi cannot intercept this version of {library} in a replay; upgrade it, "
-        "or allow it with dangerously_allow_unpatched if the app does not use it"
+        "or allow it with dangerously_allow_unpatched if the workflow makes no calls through it"
     )
 
 
@@ -152,22 +152,27 @@ def test_allowing_one_client_does_not_allow_another(
 
 
 @pytest.mark.parametrize(
-    ("drivers", "refusal"),
+    ("drivers", "is_imported_in_workflow", "refusal"),
     [
-        ((), [refusal_of_unpatchable("httpx")]),
-        (("psycopg",), [refusal_naming("psycopg"), refusal_of_unpatchable("httpx")]),
+        (("httpx",), False, [refusal_of_unpatchable("httpx")]),
+        (("httpx",), True, [refusal_of_unpatchable("httpx")]),
+        (
+            ("psycopg", "httpx"),
+            False,
+            [refusal_naming("psycopg"), refusal_of_unpatchable("httpx")],
+        ),
     ],
-    ids=["alone", "with a database driver"],
+    ids=["loaded with the app", "loaded by the workflow", "with a database driver"],
 )
-def test_a_library_irimi_cannot_patch_stops_the_replay_with_its_own_sentence(
+def test_a_library_irimi_cannot_patch_stops_the_replay_when_the_app_loads_it(
     local_store_url: str,
     run_irimi: Any,
     tmp_path: Path,
     drivers: tuple[str, ...],
+    is_imported_in_workflow: bool,
     refusal: list[str],
 ) -> None:
-    (tmp_path / "httpx.py").write_text("")
-    record_app(local_store_url, tmp_path, drivers)
+    record_app(local_store_url, tmp_path, drivers, is_imported_in_workflow=is_imported_in_workflow)
     run_id = newest_run_id(local_store_url, run_irimi)
 
     replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
@@ -178,3 +183,16 @@ def test_a_library_irimi_cannot_patch_stops_the_replay_with_its_own_sentence(
         *refusal,
     ]
     assert not (tmp_path / "handled").exists()
+
+
+def test_a_library_irimi_cannot_patch_does_not_stop_an_app_that_never_loads_it(
+    local_store_url: str, run_irimi: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "httpx.py").write_text("")
+    record_app(local_store_url, tmp_path, ())
+    run_id = newest_run_id(local_store_url, run_irimi)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+
+    assert replayed.returncode == 0
+    assert (tmp_path / "handled").read_text() == "T-1"
