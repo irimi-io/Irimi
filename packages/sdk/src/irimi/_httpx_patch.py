@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from types import ModuleType
 from typing import Any
@@ -140,7 +141,10 @@ def _record_response(
     try:
         recording = ResponseRecording(interception, open_call, _translate_response(response))
         response.stream = stream_class(response.stream, recording)
+        if interception.is_shadow:
+            weakref.finalize(response, recording.end, was_read_to_end=False, error=None)
     except Exception:
+        interception.release_live_call(open_call)
         interception.report_failure("record an outbound response")
 
 

@@ -30,9 +30,18 @@ later. Label every write through it `@irimi.function(write=True)`, then allow it
 `irimi replay <run id> --dangerously-allow-unpatched psycopg` or
 `irimi.init(dangerously_allow_unpatched=["psycopg"])`.
 
-Some writes still really happen: those through a client irimi does not know by name, and HTTP sent
-through `urllib.request` or `http.client`, which irimi does not intercept. Code that catches the
-refusal keeps the replay running, without the driver it tried to import.
+A replay also points every client that honours proxy settings (`HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY`), such as `urllib.request` or `curl`, at a proxy of irimi's own. A plain HTTP call it
+catches is answered like any other call in the replay: from the recording, faked, or sent for real
+when it is a read. An HTTPS connection it catches is refused, since irimi cannot see what would be
+sent through it, and is recorded as `CONNECT <host>`. Both are flagged `caught_by_proxy`. During a
+replay your own `NO_PROXY` is ignored and your `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` are
+replaced, so where calls out of your network need a company proxy, the replay's live calls fail.
+
+Some writes still really happen: those through a client irimi does not know by name, HTTP sent by
+a client that ignores proxy settings, such as `http.client` used directly, and a call the proxy
+catches on its way to a host while irimi has a live call of its own open to that same host. Code
+that catches the refusal keeps the replay running, without the driver it tried to import.
 
 ## Development
 

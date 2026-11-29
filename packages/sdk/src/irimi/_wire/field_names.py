@@ -62,6 +62,7 @@ UNDESCRIBED_CALL: Flag = "undescribed_call"
 UNMATCHED_READ: Flag = "unmatched_read"
 NEW_WRITE: Flag = "new_write"
 RECORDED_VALUE_UNSERVABLE: Flag = "recorded_value_unservable"
+CAUGHT_BY_PROXY: Flag = "caught_by_proxy"
 
 
 def write_flags(*flags: Flag) -> list[JsonValue]:

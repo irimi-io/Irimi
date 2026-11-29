@@ -311,6 +311,44 @@ def test_a_read_the_recording_lacks_is_answered_live_and_flagged(
     assert call_end["response"]["status"] == 200
 
 
+ABANDON_A_STREAMED_RESPONSE = """
+import gc
+
+@irimi.workflow
+def abandon_a_streamed_response():
+    client = http_library.Client()
+    request = client.build_request("GET", os.environ["UPSTREAM_URL"] + "/stock")
+    client.send(request, stream=True)
+    gc.collect()
+
+abandon_a_streamed_response()
+"""
+
+
+@pytest.mark.parametrize("library", ["httpx", "httpx2"])
+def test_a_live_response_dropped_unread_and_unclosed_is_still_ended(
+    fake_store: Any,
+    recorded_events: TakeEvents,
+    upstream: Any,
+    monkeypatch: Any,
+    library: str,
+) -> None:
+    run_id = store_a_recorded_run(fake_store, recorded_events)
+    monkeypatch.setenv("UPSTREAM_URL", upstream.url)
+
+    completed = run_shadow_script(fake_store, run_id, ABANDON_A_STREAMED_RESPONSE, library)
+    call_ends = [
+        event
+        for event in fake_store.take_events()
+        if event["type"] == "end" and "answered" in event
+    ]
+
+    assert (completed.returncode, completed.stderr) == (0, "")
+    assert [(end["answered"], end["flags"]) for end in call_ends] == [
+        ("live", ["response_body_incomplete", "unmatched_read"])
+    ]
+
+
 @dataclass(frozen=True)
 class Client:
     library: str

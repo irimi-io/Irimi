@@ -10,7 +10,13 @@ from typing import Any
 
 from irimi._bodies import BODY_LIMIT
 from irimi._interception import Interception, OpenCall
-from irimi._outbound_calls import CallOutcome, Headers, OutboundCall, OutboundResponse
+from irimi._outbound_calls import (
+    DEFAULT_PORTS,
+    CallOutcome,
+    Headers,
+    OutboundCall,
+    OutboundResponse,
+)
 from irimi._response_recording import ResponseRecording, end_without_response
 from irimi._urllib3_serving import (
     ResponseOptions,
@@ -26,7 +32,6 @@ SERVING_PARAMETERS = ("retries", "response_conn", "preload_content", "decode_con
 PROXY_POOL_CLASSES = ("HTTPConnectionPool", "HTTPSConnectionPool")
 POOL_METHODS_SERVING_USES = ("_raise_timeout", "_put_conn")
 RESPONSE_METHODS = ("_raw_read", "_handle_chunk", "read_chunked", "close")
-DEFAULT_PORTS = {"http": 80, "https": 443}
 LONGEST_BODY_TAKEN = BODY_LIMIT + 1
 
 
@@ -200,6 +205,7 @@ class _ResponseFollowing:
             vars(response)[FOLLOWED_RESPONSE_ATTRIBUTE] = followed
             attempt.recording = recording
         except Exception:
+            self._interception.release_live_call(attempt.open_call)
             self._interception.report_failure("record an outbound response")
             return None
         return followed
@@ -224,6 +230,7 @@ class _ResponseFollowing:
                 error=None,
             )
         except Exception:
+            self._interception.release_live_call(attempt.open_call)
             self._interception.report_failure("record an outbound response")
             return
         self._interception.end(attempt.open_call, outcome)

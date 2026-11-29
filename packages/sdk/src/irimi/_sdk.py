@@ -13,11 +13,11 @@ from irimi._delivery import Destination, StoreClient
 from irimi._drops import DropTally
 from irimi._exporter import Exporter
 from irimi._git import find_commit
-from irimi._interception import Interception
+from irimi._interception import Interception, TracksLiveCalls
 from irimi._labeled_calls import RunSettings
-from irimi._patching import PatchReport, patch_installed_libraries
+from irimi._patching import patch_installed_libraries
 from irimi._recorded_calls import NotReplayableError, RecordedRun, read_recorded_run
-from irimi._recording import Recorder
+from irimi._recording import ActiveCall, Recorder
 from irimi._recording_loader import ReplayRefusal, load_recorded_events
 from irimi._replay_decisions import Decides, ReplayDecider
 
@@ -50,9 +50,11 @@ class InitArguments:
 
 
 class Replay:
-    def __init__(self, source_run: str, decider: Decides) -> None:
+    def __init__(self, source_run: str, decider: Decides, interception: Interception) -> None:
         self.source_run = source_run
         self.decider = decider
+        self.interception = interception
+        self.running_workflow: ActiveCall | None = None
         self.started_runs: list[str] = []
         self.allowed_unpatched: set[str] = set()
         self.unpatched_libraries: tuple[str, ...] = ()
@@ -101,7 +103,10 @@ class Sdk:
             return self._first_result
 
     def start_replay(
-        self, environment_variables: Mapping[str, str], working_directory: Path
+        self,
+        environment_variables: Mapping[str, str],
+        working_directory: Path,
+        live_calls: TracksLiveCalls | None = None,
     ) -> tuple[RecordedRun, Replay]:
         with self._lock:
             if self._is_replaying or self._first_arguments is not None:
@@ -118,8 +123,12 @@ class Sdk:
                 commit=find_commit(working_directory),
                 replay_source_run=source_run,
             )
-            replay = Replay(source_run, ReplayDecider(recorded_run.calls))
-            report = self._record_runs(destination, settings, replay)
+            decider = ReplayDecider(recorded_run.calls)
+            recorder = self._start_exporting(destination)
+            interception = Interception(recorder, self.report_failure, decider, live_calls)
+            replay = Replay(source_run, decider, interception)
+            report = patch_installed_libraries(interception)
+            self.recording = Recording(recorder, settings, replay)
             replay.unpatched_libraries = report.unpatched
             self._first_result = InitResult(
                 mode="shadow", patched=report.patched, unpatched=report.unpatched
@@ -167,18 +176,14 @@ class Sdk:
             version=arguments.version or environment_variables.get("IRIMI_VERSION"),
             commit=find_commit(working_directory),
         )
-        report = self._record_runs(destination, settings, None)
+        recorder = self._start_exporting(destination)
+        report = patch_installed_libraries(Interception(recorder, self.report_failure))
+        self.recording = Recording(recorder, settings)
         return InitResult(mode="normal", patched=report.patched, unpatched=report.unpatched)
 
-    def _record_runs(
-        self, destination: Destination, settings: RunSettings, replay: Replay | None
-    ) -> PatchReport:
+    def _start_exporting(self, destination: Destination) -> Recorder:
         self._exporter = Exporter(StoreClient(destination).send_batch, self._drops)
-        recorder = Recorder(self._exporter.enqueue, time.time_ns)
-        decider = replay.decider if replay is not None else None
-        report = patch_installed_libraries(Interception(recorder, self.report_failure, decider))
-        self.recording = Recording(recorder, settings, replay)
-        return report
+        return Recorder(self._exporter.enqueue, time.time_ns)
 
     @property
     def _is_replaying(self) -> bool:
