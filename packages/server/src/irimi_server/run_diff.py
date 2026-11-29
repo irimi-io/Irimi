@@ -21,6 +21,7 @@ from irimi_server.diff_documents import (
     CallReference,
     ChangeEntry,
     Diff,
+    Mark,
     Pairing,
     RunReference,
     Verdict,
@@ -34,6 +35,7 @@ COMPARED_FIELDS = (INPUT, OUTPUT, ERROR, REQUEST, RESPONSE)
 IGNORED_PATHS: tuple[JsonPath, ...] = ((REQUEST, HEADERS), (RESPONSE, HEADERS))
 FIELDS_WITH_A_BODY = frozenset({REQUEST, RESPONSE})
 OUTPUT_FIELDS = (OUTPUT, ERROR, STATUS)
+SAME: Mark = "same"
 
 
 def build_diff(base: RunTree, candidate: RunTree) -> Diff:
@@ -125,12 +127,12 @@ def _is_ignored(change: Change) -> bool:
     )
 
 
-def _mark(pair: CallPair, changes: tuple[Change, ...]) -> str:
+def _mark(pair: CallPair, changes: tuple[Change, ...]) -> Mark:
     if pair.candidate is None:
         return "missing"
     if pair.base is None:
         return "new"
-    return "changed" if changes else "same"
+    return "changed" if changes else SAME
 
 
 def _is_write(node: Node | None) -> bool:
@@ -157,7 +159,7 @@ def _judge(root_pair: CallPair, pairings: Sequence[Pairing]) -> Verdict:
         is_same_output=(
             not _has_change_under(root_changes, OUTPUT_FIELDS) if _have_ended(root_pair) else None
         ),
-        is_same_writes=all(pairing.mark == "same" for pairing in pairings if pairing.is_write),
+        is_same_writes=all(pairing.mark == SAME for pairing in pairings if pairing.is_write),
         counts={mark: sum(pairing.mark == mark for pairing in pairings) for mark in MARKS},
     )
 

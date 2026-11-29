@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from irimi._wire import JsonValue
 
@@ -26,7 +27,8 @@ from irimi_server.reader_documents import (
 DIFFS_PATH = f"/api/{READER_API_VERSION}/diffs"
 BASE = "base"
 CANDIDATE = "candidate"
-MARKS = ("same", "changed", "new", "missing")
+Mark = Literal["same", "changed", "new", "missing"]
+MARKS: tuple[Mark, ...] = get_args(Mark)
 
 DIFF = "diff"
 PAIRING_VERSION_KEY = "pairing_version"
