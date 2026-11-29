@@ -37,6 +37,27 @@ irimi.init()
 def handle_ticket(ticket):
     Path("handled").write_text(ticket["id"])
 """
+WORKER_APP = """
+import multiprocessing
+import irimi
+
+irimi.init()
+
+@irimi.function(write=True)
+def record_refund(ticket_id):
+    with open("refunds.txt", "a") as refunds:
+        refunds.write(ticket_id + "\\n")
+    return {"row_id": 9917}
+
+@irimi.workflow
+def handle_ticket(ticket):
+    pool = multiprocessing.get_context("spawn").Pool(1)
+    try:
+        return pool.apply(record_refund, (ticket["id"],))
+    finally:
+        pool.close()
+        pool.join()
+"""
 HANDLE_A_TICKET = "handle_ticket({'id': 'T-1042'})"
 NOTHING_LISTENS_HERE = "http://127.0.0.1:1"
 
@@ -53,6 +74,16 @@ def record(store_url: str, directory: Path, program: str) -> None:
         timeout=60,
         check=True,
     )
+
+
+def list_run_ids(store_url: str, run_irimi: Any) -> list[str]:
+    listed = run_irimi(store_url, "runs", "--json")
+    return [run["id"] for run in json.loads(listed.stdout)["runs"]]
+
+
+def list_unattached_call_ids(store_url: str) -> list[str]:
+    with urllib.request.urlopen(f"{store_url}/api/v1/unattached-calls") as answer:
+        return [call["id"] for call in json.loads(answer.read())["runs"]]
 
 
 def newest_run_id(store_url: str, run_irimi: Any) -> str:
@@ -197,3 +228,35 @@ def test_replay_without_a_store_address_is_a_usage_error(run_irimi: Any) -> None
 
     assert replayed.returncode == 2
     assert "no store address" in replayed.stderr
+
+
+def test_a_write_in_a_worker_process_the_workflow_starts_is_faked_and_records_nothing(
+    local_store_url: str, run_irimi: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "ticket_app.py").write_text(WORKER_APP)
+    record(local_store_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
+    recorded_runs = list_run_ids(local_store_url, run_irimi)
+    run_id = next(
+        run
+        for run in recorded_runs
+        if read_root_and_calls(local_store_url, run_irimi, run)[0]["name"] == "handle_ticket"
+    )
+    refunds_when_recorded = (tmp_path / "refunds.txt").read_text()
+    unattached_when_recorded = list_unattached_call_ids(local_store_url)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+    replay_runs = set(list_run_ids(local_store_url, run_irimi)) - set(recorded_runs)
+    (replay_id,) = replay_runs
+    root_call, _ = read_root_and_calls(local_store_url, run_irimi, replay_id)
+
+    assert replayed.returncode == 0
+    assert refunds_when_recorded == "T-1042\n"
+    assert (tmp_path / "refunds.txt").read_text() == refunds_when_recorded
+    assert len(unattached_when_recorded) == 1
+    assert list_unattached_call_ids(local_store_url) == unattached_when_recorded
+    assert root_call["mode"] == "shadow"
+    assert root_call["output"] is None
+    assert replayed.stderr.splitlines() == [
+        "irimi is inside a worker process of a replay: labeled writes here are faked, "
+        "and nothing here is recorded"
+    ]

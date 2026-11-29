@@ -40,6 +40,10 @@ def answer_undescribed_call(label: CallLabel) -> FunctionAnswer:
     return FunctionAnswer(decision, None)
 
 
+def answer_in_replay_worker(label: CallLabel) -> ServedValue | None:
+    return ServedValue(_choose_fake(label)) if label.is_write else None
+
+
 def _serve(decision: Decision, label: CallLabel) -> FunctionAnswer:
     if decision.answer == "live":
         return FunctionAnswer(decision, None)

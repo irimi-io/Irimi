@@ -26,6 +26,10 @@ logger = logging.getLogger("irimi")
 
 STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
+REPLAY_WORKER_WARNING = (
+    "irimi is inside a worker process of a replay: labeled writes here are faked, "
+    "and nothing here is recorded"
+)
 
 
 @dataclass(frozen=True)
@@ -69,11 +73,14 @@ class Recording:
 
 
 NORMAL_RUN = InitResult(mode="normal", patched=(), unpatched=())
+REPLAY_WORKER = InitResult(mode="shadow", patched=(), unpatched=())
 
 
 class Sdk:
-    def __init__(self) -> None:
+    def __init__(self, environment_variables: Mapping[str, str]) -> None:
         self.recording: Recording | None = None
+        self._is_inside_replay = bool(environment_variables.get(REPLAY_RUN_VARIABLE))
+        self._has_warned_of_replay_worker = False
         self._lock = threading.Lock()
         self._exporter: Exporter | None = None
         self._first_arguments: InitArguments | None = None
@@ -93,15 +100,20 @@ class Sdk:
             if replay is not None:
                 replay.allowed_unpatched.update(arguments.dangerously_allow_unpatched)
                 return self._first_result
-            if self._first_arguments is not None:
-                if arguments != self._first_arguments:
-                    logger.warning("irimi.init was called again with different arguments; ignored")
-                return self._first_result
-            self._first_arguments = arguments
-            self._first_result = self._start_recording(
-                arguments, environment_variables, working_directory
-            )
-            return self._first_result
+            if not self._is_inside_replay:
+                return self._init_once(arguments, environment_variables, working_directory)
+        self.warn_once_of_replay_worker()
+        return REPLAY_WORKER
+
+    def is_replay_worker(self) -> bool:
+        return self._is_inside_replay and not self._is_replaying
+
+    def warn_once_of_replay_worker(self) -> None:
+        with self._lock:
+            is_first_warning = not self._has_warned_of_replay_worker
+            self._has_warned_of_replay_worker = True
+        if is_first_warning:
+            logger.warning(REPLAY_WORKER_WARNING)
 
     def start_replay(
         self,
@@ -156,6 +168,22 @@ class Sdk:
     def report_failure(self, action: str) -> None:
         self._drops.record(1, f"irimi failed to {action}; the app is unaffected", True)
 
+    def _init_once(
+        self,
+        arguments: InitArguments,
+        environment_variables: Mapping[str, str],
+        working_directory: Path,
+    ) -> InitResult:
+        if self._first_arguments is not None:
+            if arguments != self._first_arguments:
+                logger.warning("irimi.init was called again with different arguments; ignored")
+            return self._first_result
+        self._first_arguments = arguments
+        self._first_result = self._start_recording(
+            arguments, environment_variables, working_directory
+        )
+        return self._first_result
+
     def _start_recording(
         self,
         arguments: InitArguments,
@@ -206,7 +234,7 @@ def _read_replayable_run(destination: Destination, source_run: str) -> RecordedR
         raise ReplayRefusal(f"Run {source_run} cannot be replayed. {error}") from error
 
 
-SDK = Sdk()
+SDK = Sdk(os.environ)
 
 
 def init(
@@ -228,6 +256,9 @@ def init(
     A client irimi does not know by name is not caught. `dangerously_allow_unpatched` names the
     clients a replay may run with anyway, once every write through them is labeled
     `@irimi.function(write=True)`. It has no effect outside a replay.
+
+    In a process a replay's workflow starts, such as a `multiprocessing` worker, it records
+    nothing and returns mode "shadow".
 
     It never raises and never blocks: if the store cannot be reached, recording is dropped and
     the app carries on. A second call is ignored.

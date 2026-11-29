@@ -10,6 +10,7 @@ from irimi._function_answers import (
     FunctionAnswer,
     ServedValue,
     answer_function_call,
+    answer_in_replay_worker,
     answer_undescribed_call,
 )
 from irimi._labeled_calls import CallLabel, describe_output, describe_raised, describe_start
@@ -68,7 +69,9 @@ def function(
 
     `write=True` marks a side effect irimi cannot see, such as a database write: in a replay
     the function is not executed. `fake` is the value it returns in a replay when the recording
-    has no such call, and is `None` when not given. `read=True` marks a read whose recorded
+    has no such call, and is `None` when not given. In a process the replay's workflow starts,
+    such as a `multiprocessing` worker, the function is not executed either and always returns
+    `fake`. `read=True` marks a read whose recorded
     value is served in a replay.
     `write` with `read`, or `fake` without `write`, raises `TypeError`.
     """
@@ -144,11 +147,18 @@ def _begin_call(
 ) -> OpenLabeledCall:
     recording = SDK.recording
     if recording is None:
-        return OpenLabeledCall(None)
+        return _begin_unrecorded_call(label)
     started = _record_start(recording, label, arguments, keyword_arguments)
     if recording.replay is None:
         return OpenLabeledCall(started.call if started is not None else None)
     return _begin_replayed_call(recording.replay, label, started)
+
+
+def _begin_unrecorded_call(label: CallLabel) -> OpenLabeledCall:
+    if not SDK.is_replay_worker():
+        return OpenLabeledCall(None)
+    SDK.warn_once_of_replay_worker()
+    return OpenLabeledCall(None, served=answer_in_replay_worker(label))
 
 
 def _record_start(
