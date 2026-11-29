@@ -1,12 +1,12 @@
 [project]
 name = "irimi-server"
-version = "0.2.0.dev1"
+version = "0.2.0"
 description = "The irimi server: takes recorded runs in and answers the reads. Installed by irimi."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "irimi-sdk==0.2.0.dev1",
+    "irimi-sdk==0.2.0",
     "starlette>=1.10.0",
     "uvicorn>=0.54.0",
 ]
