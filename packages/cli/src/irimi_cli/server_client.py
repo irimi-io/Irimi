@@ -5,6 +5,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 
+from irimi._wire import JsonValue
 from irimi_server.reader_documents import REFUSAL_REASON
 
 SECONDS_TO_WAIT_FOR_THE_SERVER = 30.0
@@ -22,7 +23,7 @@ def read_from_server(server_url: str, path: str, query: Mapping[str, str]) -> by
     return _send(server_url, address, None)
 
 
-def ask_server(server_url: str, path: str, question: Mapping[str, str]) -> bytes:
+def ask_server(server_url: str, path: str, question: Mapping[str, JsonValue]) -> bytes:
     return _send(server_url, server_url.rstrip("/") + path, json.dumps(question).encode())
 
 

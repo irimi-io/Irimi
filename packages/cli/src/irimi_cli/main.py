@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from irimi._sdk import SERVER_URL_VARIABLE
-from irimi_server.diff_documents import BASE, CANDIDATE, DIFFS_PATH, parse_diff
+from irimi_server.diff_documents import DIFFS_PATH, DiffRequest, parse_diff, write_diff_request
 from irimi_server.document_reading import ReaderDocumentError
 from irimi_server.local_server import LocalServerError, serve_local_server
 from irimi_server.reader_documents import RUN_PATH, RUNS_PATH, parse_run, parse_run_page
@@ -130,7 +130,7 @@ def _replay(
 
 
 def _show_diff(server_url: str, base_run_id: str, candidate_run_id: str, as_json: bool) -> int:
-    question = {BASE: base_run_id, CANDIDATE: candidate_run_id}
+    question = write_diff_request(DiffRequest(base_run_id, candidate_run_id))
     document = ask_server(server_url, DIFFS_PATH, question)
     if as_json:
         return _write_document(document)
