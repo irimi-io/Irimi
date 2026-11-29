@@ -17,6 +17,7 @@ class CallLabel:
     kind: Literal["workflow", "function"]
     name: str
     import_path: str
+    key: str | None = None
     is_write: bool = False
     is_read: bool = False
     fake: object = ...
@@ -96,6 +97,8 @@ def _describe_root(
         },
         field_names.DEPLOYMENT: deployment,
     }
+    if label.key is not None:
+        fields[field_names.KEY] = label.key
     if settings.replay_source_run is not None:
         fields[field_names.REPLAY] = _describe_replay(settings.replay_source_run, allowed_unpatched)
     if settings.environment is not None:
