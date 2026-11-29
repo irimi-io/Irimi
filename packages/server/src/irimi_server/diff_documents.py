@@ -31,7 +31,7 @@ Mark = Literal["same", "changed", "new", "missing"]
 MARKS: tuple[Mark, ...] = get_args(Mark)
 
 DIFF = "diff"
-PAIRING_VERSION_KEY = "pairing_version"
+DIFF_VERSION_KEY = "diff_version"
 VERDICT = "verdict"
 PAIRINGS = "pairings"
 RUN_ID = "run_id"
@@ -91,7 +91,7 @@ class Verdict:
 
 @dataclass(frozen=True)
 class Diff:
-    pairing_version: int
+    diff_version: int
     base: RunReference
     candidate: RunReference
     verdict: Verdict
@@ -102,7 +102,7 @@ def write_diff(diff: Diff) -> dict[str, JsonValue]:
     pairings: list[JsonValue] = [_write_pairing(pairing) for pairing in diff.pairings]
     return {
         DIFF: {
-            PAIRING_VERSION_KEY: diff.pairing_version,
+            DIFF_VERSION_KEY: diff.diff_version,
             BASE: _write_run_reference(diff.base),
             CANDIDATE: _write_run_reference(diff.candidate),
             VERDICT: _write_verdict(diff.verdict),
@@ -115,7 +115,7 @@ def parse_diff(document: JsonValue) -> Diff:
     diff = read_object(document.get(DIFF) if isinstance(document, dict) else None, DIFF)
     pairings = read_list(diff, PAIRINGS, DIFF)
     return Diff(
-        pairing_version=read_integer(diff, PAIRING_VERSION_KEY, DIFF),
+        diff_version=read_integer(diff, DIFF_VERSION_KEY, DIFF),
         base=_parse_run_reference(diff.get(BASE), f"{DIFF}.{BASE}"),
         candidate=_parse_run_reference(diff.get(CANDIDATE), f"{DIFF}.{CANDIDATE}"),
         verdict=_parse_verdict(diff.get(VERDICT), f"{DIFF}.{VERDICT}"),

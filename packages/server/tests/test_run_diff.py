@@ -112,7 +112,7 @@ def test_a_run_diffed_against_a_copy_of_itself_is_all_same(server: Any) -> None:
         "is_same_writes": True,
         "counts": {"same": 3, "changed": 0, "new": 0, "missing": 0},
     }
-    assert document["pairing_version"] == 1
+    assert document["diff_version"] == 1
     assert document["base"] == {"run_id": "t1", "name": "handle_ticket", "conditions": []}
     assert all(pairing["changes"] == [] for pairing in document["pairings"])
     assert document["pairings"][0]["rule"] == "root"

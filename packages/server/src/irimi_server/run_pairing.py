@@ -5,7 +5,6 @@ from typing import Literal
 
 from irimi_server.reader_documents import Node, RunTree
 
-PAIRING_VERSION = 1
 PairingRule = Literal["root", "same kind and name, in order"]
 ROOT_RULE: PairingRule = "root"
 SIBLING_RULE: PairingRule = "same kind and name, in order"

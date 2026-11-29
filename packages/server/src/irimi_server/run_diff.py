@@ -28,9 +28,10 @@ from irimi_server.diff_documents import (
 )
 from irimi_server.json_diff import Change, JsonPath, diff_json
 from irimi_server.reader_documents import Node, RunTree
-from irimi_server.run_pairing import PAIRING_VERSION, CallPair, pair_calls
+from irimi_server.run_pairing import CallPair, pair_calls
 from irimi_server.strict_json import load_strict_json
 
+DIFF_VERSION = 1
 COMPARED_FIELDS = (INPUT, OUTPUT, ERROR, REQUEST, RESPONSE)
 IGNORED_PATHS: tuple[JsonPath, ...] = ((REQUEST, HEADERS), (RESPONSE, HEADERS))
 FIELDS_WITH_A_BODY = frozenset({REQUEST, RESPONSE})
@@ -42,7 +43,7 @@ def build_diff(base: RunTree, candidate: RunTree) -> Diff:
     pairs = pair_calls(base, candidate)
     pairings = tuple(_build_pairing(pair) for pair in pairs)
     return Diff(
-        pairing_version=PAIRING_VERSION,
+        diff_version=DIFF_VERSION,
         base=_refer_to_run(base),
         candidate=_refer_to_run(candidate),
         verdict=_judge(pairs[0], pairings),
