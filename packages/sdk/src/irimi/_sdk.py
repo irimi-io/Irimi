@@ -4,7 +4,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -46,6 +46,7 @@ class InitArguments:
     api_key: str | None
     version: str | None
     environment: str | None
+    dangerously_allow_unpatched: tuple[str, ...]
 
 
 class Replay:
@@ -53,6 +54,8 @@ class Replay:
         self.source_run = source_run
         self.decider = decider
         self.started_runs: list[str] = []
+        self.allowed_unpatched: set[str] = set()
+        self.unpatched_libraries: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,9 @@ class Sdk:
         working_directory: Path,
     ) -> InitResult:
         with self._lock:
-            if self._is_replaying:
+            replay = self.recording.replay if self.recording is not None else None
+            if replay is not None:
+                replay.allowed_unpatched.update(arguments.dangerously_allow_unpatched)
                 return self._first_result
             if self._first_arguments is not None:
                 if arguments != self._first_arguments:
@@ -97,7 +102,7 @@ class Sdk:
 
     def start_replay(
         self, environment_variables: Mapping[str, str], working_directory: Path
-    ) -> RecordedRun:
+    ) -> tuple[RecordedRun, Replay]:
         with self._lock:
             if self._is_replaying or self._first_arguments is not None:
                 raise ReplayRefusal("irimi was initialised before the replay started.")
@@ -115,10 +120,11 @@ class Sdk:
             )
             replay = Replay(source_run, ReplayDecider(recorded_run.calls))
             report = self._record_runs(destination, settings, replay)
+            replay.unpatched_libraries = report.unpatched
             self._first_result = InitResult(
                 mode="shadow", patched=report.patched, unpatched=report.unpatched
             )
-            return recorded_run
+            return recorded_run, replay
 
     def flush(self, timeout: float | None) -> bool:
         is_drained = self._exporter is None or self._exporter.flush(timeout)
@@ -203,6 +209,7 @@ def init(
     api_key: str | None = None,
     version: str | None = None,
     environment: str | None = None,
+    dangerously_allow_unpatched: Sequence[str] = (),
 ) -> InitResult:
     """Start recording workflow runs and sending them to the run store.
 
@@ -210,17 +217,31 @@ def init(
     `IRIMI_STORE_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a store
     URL nothing is recorded. `version` names the deployment and falls back to the git commit.
 
+    A replay stops when it finds a client irimi cannot intercept, such as a database driver: once
+    the workflow's module has been imported, and again whenever the workflow imports one later.
+    A client irimi does not know by name is not caught. `dangerously_allow_unpatched` names the
+    clients a replay may run with anyway, once every write through them is labeled
+    `@irimi.function(write=True)`. It has no effect outside a replay.
+
     It never raises and never blocks: if the store cannot be reached, recording is dropped and
     the app carries on. A second call is ignored.
     """
-    arguments = InitArguments(
-        store_url=store_url, api_key=api_key, version=version, environment=environment
-    )
     try:
+        arguments = InitArguments(
+            store_url=store_url,
+            api_key=api_key,
+            version=version,
+            environment=environment,
+            dangerously_allow_unpatched=_read_client_names(dangerously_allow_unpatched),
+        )
         return SDK.init(arguments, os.environ, Path.cwd())
     except Exception:
         SDK.report_failure("initialise")
         return NORMAL_RUN
+
+
+def _read_client_names(names: Sequence[str]) -> tuple[str, ...]:
+    return (names,) if isinstance(names, str) else tuple(names)
 
 
 def flush(timeout: float | None = None) -> bool:

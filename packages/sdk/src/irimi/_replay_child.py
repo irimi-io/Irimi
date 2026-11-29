@@ -12,6 +12,7 @@ from pathlib import Path
 from irimi._rebuilding import RebuildError, rebuild
 from irimi._recording_loader import ReplayRefusal
 from irimi._sdk import SDK, flush
+from irimi._unpatched_clients import refuse_unallowed_clients
 from irimi._wire import JsonValue, StartEvent, field_names
 
 SCRIPT_MODULE = "__main__"
@@ -30,20 +31,25 @@ class WorkflowCall:
 
 def main(environment_variables: Mapping[str, str], working_directory: Path) -> int:
     try:
-        recorded_run = SDK.start_replay(environment_variables, working_directory)
+        recorded_run, replay = SDK.start_replay(environment_variables, working_directory)
         workflow_call = _prepare_workflow_call(recorded_run.root)
+        refuse_unallowed_clients(replay, environment_variables, list(sys.modules))
     except ReplayRefusal as refusal:
         return _fail(str(refusal))
-    runs_started_before_the_call = len(_read_started_runs())
+    runs_started_before_the_call = len(replay.started_runs)
     try:
         _call_workflow(workflow_call)
+    except ReplayRefusal as refusal:
+        if not flush():
+            print(LOST_RECORDING, file=sys.stderr)
+        return _fail(str(refusal))
     except BaseException:
         if not flush():
             return _fail(LOST_RECORDING)
         raise
     if not flush():
         return _fail(LOST_RECORDING)
-    runs_started_by_the_call = _read_started_runs()[runs_started_before_the_call:]
+    runs_started_by_the_call = replay.started_runs[runs_started_before_the_call:]
     if not runs_started_by_the_call:
         return _fail(
             f"{workflow_call.import_path} is no longer an irimi workflow, "
@@ -118,13 +124,10 @@ def _call_workflow(workflow_call: WorkflowCall) -> None:
             asyncio.run(workflow(*arguments, **keyword_arguments))
         else:
             workflow(*arguments, **keyword_arguments)
+    except ReplayRefusal:
+        raise
     except Exception as error:
         print(f"the workflow raised {type(error).__name__}: {error}", file=sys.stderr)
-
-
-def _read_started_runs() -> list[str]:
-    replay = SDK.recording.replay if SDK.recording is not None else None
-    return replay.started_runs if replay is not None else []
 
 
 def _fail(sentence: str) -> int:

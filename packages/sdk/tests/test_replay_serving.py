@@ -145,7 +145,7 @@ from irimi._sdk import SDK
 
 {sender}
 
-recorded_run = SDK.start_replay(os.environ, Path.cwd())
+recorded_run, _ = SDK.start_replay(os.environ, Path.cwd())
 
 @irimi.workflow
 def echo_ticket(ticket_id):
