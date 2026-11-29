@@ -444,3 +444,46 @@ def test_a_claimed_recorded_write_is_not_paired_again() -> None:
     assert second.answer == "faked"
     assert second.matched is None
     assert second.flags == ("new_write",)
+
+
+LOOK_UP_INPUT: JsonValue = {"args": [], "kwargs": {}}
+INNER_POST_URL = "https://example.com/x"
+
+
+def read_wrapping_a_post() -> list[Event]:
+    request = {"method": "POST", "url": INNER_POST_URL, "body": json_body('{"q": 1}')}
+    return [
+        root(),
+        start("read", 1, "function", "look_up", "root", read=True, input=LOOK_UP_INPUT),
+        start("inner", 2, "http", "POST example.com/x", "read", request=request),
+        end("inner", response={"status": 200, "headers": {}}),
+        end("read", output="found"),
+    ]
+
+
+def post_candidate(body: JsonValue) -> CandidateCall:
+    return candidate("http_write", ["POST", INNER_POST_URL, body], "POST example.com/x")
+
+
+def test_a_read_answered_from_the_recording_claims_the_calls_made_inside_it() -> None:
+    decider = ReplayDecider(read_recorded_run(read_wrapping_a_post()).calls)
+
+    read = decider.decide(candidate("read_function", LOOK_UP_INPUT, "look_up"))
+    later_post = decider.decide(post_candidate({"q": 2}))
+
+    assert read.answer == "recorded"
+    assert (later_post.answer, later_post.matched, later_post.flags) == (
+        "faked",
+        None,
+        ("new_write",),
+    )
+
+
+def test_a_read_that_goes_live_leaves_the_calls_inside_it_to_be_matched() -> None:
+    decider = ReplayDecider(read_recorded_run(read_wrapping_a_post()).calls)
+
+    read = decider.decide(candidate("read_function", {"args": ["other"], "kwargs": {}}, "look_up"))
+    inner_post = decider.decide(post_candidate({"q": 1}))
+
+    assert read.answer == "live"
+    assert (inner_post.answer, inner_post.rule) == ("recorded", "same request")

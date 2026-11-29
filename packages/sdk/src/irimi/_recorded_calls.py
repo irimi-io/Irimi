@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -44,6 +44,7 @@ class RecordedCall:
     role: CallRole
     match_key: JsonValue
     result: RecordedResponse | RecordedOutput | None
+    descendant_span_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -82,8 +83,9 @@ def read_recorded_run(events: Sequence[Event]) -> RecordedRun:
     ends = {event.span_id: event for event in events if isinstance(event, EndEvent)}
     root = _find_root(starts)
     roles = {span_id: classify_call(start.kind, start.fields) for span_id, start in starts.items()}
+    descendants = _find_descendants(starts)
     calls = [
-        _read_call(start, roles[span_id], ends.get(span_id))
+        _read_call(start, roles[span_id], ends.get(span_id), descendants.get(span_id, set()))
         for span_id, start in starts.items()
         if start is not root and not _is_inside_write(start, starts, roles)
     ]
@@ -108,18 +110,32 @@ def _find_root(starts: Mapping[str, StartEvent]) -> StartEvent:
 def _is_inside_write(
     start: StartEvent, starts: Mapping[str, StartEvent], roles: Mapping[str, CallRole]
 ) -> bool:
+    return any(
+        roles.get(ancestor) == "write_function" for ancestor in _find_ancestors(start, starts)
+    )
+
+
+def _find_descendants(starts: Mapping[str, StartEvent]) -> dict[str, set[str]]:
+    descendants: dict[str, set[str]] = {}
+    for start in starts.values():
+        for ancestor in _find_ancestors(start, starts):
+            descendants.setdefault(ancestor, set()).add(start.span_id)
+    return descendants
+
+
+def _find_ancestors(start: StartEvent, starts: Mapping[str, StartEvent]) -> Iterator[str]:
     seen = {start.span_id}
     parent_span_id = start.parent_span_id
     while parent_span_id is not None and parent_span_id not in seen:
         seen.add(parent_span_id)
-        if roles.get(parent_span_id) == "write_function":
-            return True
+        yield parent_span_id
         parent = starts.get(parent_span_id)
         parent_span_id = parent.parent_span_id if parent is not None else None
-    return False
 
 
-def _read_call(start: StartEvent, role: CallRole, end: EndEvent | None) -> RecordedCall:
+def _read_call(
+    start: StartEvent, role: CallRole, end: EndEvent | None, descendant_span_ids: set[str]
+) -> RecordedCall:
     return RecordedCall(
         span_id=start.span_id,
         name=start.name,
@@ -127,6 +143,7 @@ def _read_call(start: StartEvent, role: CallRole, end: EndEvent | None) -> Recor
         role=role,
         match_key=key_call(role, start.fields),
         result=_read_result(role, end),
+        descendant_span_ids=frozenset(descendant_span_ids),
     )
 
 

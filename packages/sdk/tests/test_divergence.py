@@ -18,8 +18,9 @@ def recorded(
     role: CallRole,
     key: JsonValue = "key",
     result: RecordedResponse | RecordedOutput | None = SERVED_OUTPUT,
+    descendants: frozenset[str] = frozenset(),
 ) -> RecordedCall:
-    return RecordedCall(span_id, role, int(span_id[1:]), role, key, result)
+    return RecordedCall(span_id, role, int(span_id[1:]), role, key, result, descendants)
 
 
 def candidate(role: CallRole, key: JsonValue = "key") -> CandidateCall:
@@ -146,3 +147,31 @@ def test_after_a_divergence_only_reads_served_from_the_recording_are_flagged(
     decision = decider.decide(candidate(role, key))
 
     assert "after_divergence" not in decision.flags
+
+
+def test_a_write_made_inside_a_served_read_is_not_a_skipped_write() -> None:
+    decider = flagging(
+        recorded("s1", "read_function", descendants=frozenset({"s2"})),
+        recorded("s2", "http_write"),
+        recorded("s3", "http_read"),
+    )
+
+    read_function, read = decide_in_turn(
+        decider, candidate("read_function"), candidate("http_read")
+    )
+
+    assert (read_function.answer, read.answer) == ("recorded", "recorded")
+    assert read.flags == ()
+
+
+@pytest.mark.parametrize("role", ["http_write", "write_function", "read_function", "plain"])
+def test_an_undescribed_call_is_a_divergence(role: CallRole) -> None:
+    decider = flagging(recorded("s1", "http_read"))
+
+    undescribed = decider.decide_undescribed_call(role)
+    read = decider.decide(candidate("http_read"))
+
+    assert undescribed == ReplayDecider(()).decide_undescribed_call(role)
+    assert undescribed.flags == ("undescribed_call",)
+    assert undescribed.answer == ("faked" if role in ("http_write", "write_function") else "live")
+    assert read.flags == ("after_divergence",)

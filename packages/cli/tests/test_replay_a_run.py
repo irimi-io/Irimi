@@ -58,6 +58,23 @@ def handle_ticket(ticket):
         pool.close()
         pool.join()
 """
+READ_WRAPPING_A_POST_APP = """
+import os
+import httpx2
+import irimi
+
+irimi.init()
+UPSTREAM = os.environ["UPSTREAM_URL"]
+
+@irimi.function(read=True)
+def search_charges(ticket_id):
+    return httpx2.post(UPSTREAM + "/v1/charges/search", json={"ticket": ticket_id}).json()
+
+@irimi.workflow
+def handle_ticket(ticket):
+    found = search_charges(ticket["id"])
+    return httpx2.get(UPSTREAM + "/v1/charges/" + found["id"]).json()["amount"]
+"""
 HANDLE_A_TICKET = "handle_ticket({'id': 'T-1042'})"
 NOTHING_LISTENS_HERE = "http://127.0.0.1:1"
 
@@ -259,4 +276,26 @@ def test_a_write_in_a_worker_process_the_workflow_starts_is_faked_and_records_no
     assert replayed.stderr.splitlines() == [
         "irimi is inside a worker process of a replay: labeled writes here are faked, "
         "and nothing here is recorded"
+    ]
+
+
+def test_an_unchanged_replay_of_a_read_that_wraps_a_post_is_not_flagged(
+    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "ticket_app.py").write_text(READ_WRAPPING_A_POST_APP)
+    record(local_store_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
+    run_id = newest_run_id(local_store_url, run_irimi)
+    requests_when_recorded = len(upstream.requests)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+    replay_id = newest_run_id(local_store_url, run_irimi)
+    root_call, calls = read_root_and_calls(local_store_url, run_irimi, replay_id)
+
+    assert (replayed.returncode, replayed.stderr) == (0, "")
+    assert requests_when_recorded == 2
+    assert len(upstream.requests) == requests_when_recorded
+    assert root_call["output"] == 4200
+    assert [(call["name"], call["answered"], call["flags"]) for call in calls] == [
+        ("search_charges", "recorded", []),
+        ("GET 127.0.0.1/v1/charges/re_1", "recorded", []),
     ]

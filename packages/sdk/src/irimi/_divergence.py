@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from threading import Lock
 
-from irimi._recorded_calls import RecordedCall
+from irimi._recorded_calls import CallRole, RecordedCall
 from irimi._replay_decisions import WRITE_ROLES, CandidateCall, Decides, Decision
 from irimi._wire import field_names
 
@@ -27,7 +27,14 @@ class DivergenceFlagging:
                 return replace(decision, flags=(*decision.flags, field_names.AFTER_DIVERGENCE))
             return decision
 
+    def decide_undescribed_call(self, role: CallRole) -> Decision:
+        with self._lock:
+            self._has_diverged = True
+            return self._decider.decide_undescribed_call(role)
+
     def _watch(self, decision: Decision) -> None:
+        if decision.answer == "recorded" and decision.matched is not None:
+            self._forget_inner_writes(decision.matched)
         if decision.role in WRITE_ROLES:
             self._watch_write(decision)
         elif _is_served_read(decision) and decision.matched is not None:
@@ -38,6 +45,10 @@ class DivergenceFlagging:
             self._has_diverged = True
         if decision.matched is not None:
             self._unmade_write_positions.pop(decision.matched.span_id, None)
+
+    def _forget_inner_writes(self, answered: RecordedCall) -> None:
+        for span_id in answered.descendant_span_ids:
+            self._unmade_write_positions.pop(span_id, None)
 
     def _watch_served_read(self, read: RecordedCall) -> None:
         if any(seq < read.seq for seq in self._unmade_write_positions.values()):
