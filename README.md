@@ -8,7 +8,7 @@ a prompt, code) with every write faked, and see how the two runs differ.
 With a coding agent, paste this into it from your project's directory:
 
 ```text
-Set up irimi in this project. Follow https://raw.githubusercontent.com/irimi-io/Irimi/main/SETUP.md and ask me before each step.
+Set up irimi in this project. Follow https://irimi.io/setup.md and ask me before each step.
 ```
 
 It installs irimi, adds `irimi.init()`, and offers to mark your workflows and label the calls irimi
