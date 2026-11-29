@@ -13,6 +13,8 @@ NANOSECONDS_IN_A_SECOND = 1_000_000_000
 NANOSECONDS_IN_A_MILLISECOND = 1_000_000
 LONGEST_PRINTED_VALUE = 40
 VERDICT_WORDS = {True: "same", False: "changed", None: "unknown"}
+DETACHED = "detached:"
+DETACHED_DEPTH = 1
 
 
 def print_run_list(page: Page[RunSummary]) -> str:
@@ -29,9 +31,9 @@ def print_run_tree(run: RunTree) -> str:
     if run.root is not None:
         lines.extend(_print_subtree(run.root, depth=0))
     if run.detached:
-        lines.append("detached:")
+        lines.append(DETACHED)
     for node in run.detached:
-        lines.extend(_print_subtree(node, depth=1))
+        lines.extend(_print_subtree(node, depth=DETACHED_DEPTH))
     return "\n".join(lines)
 
 
@@ -53,24 +55,37 @@ def print_diff(diff: Diff) -> str:
 def _print_pairings(pairings: tuple[Pairing, ...]) -> Iterator[str]:
     base_depths: dict[str, int] = {}
     candidate_depths: dict[str, int] = {}
-    for pairing in pairings:
-        depth = _find_depth(pairing, base_depths, candidate_depths)
+    is_detached_named = False
+    for place, pairing in enumerate(pairings):
+        parent_depth = _find_parent_depth(pairing, base_depths, candidate_depths)
+        if place > 0 and parent_depth is None and not is_detached_named:
+            is_detached_named = True
+            yield DETACHED
+        depth = _place_depth(place, parent_depth)
         _remember_depth(pairing.base, depth, base_depths)
         _remember_depth(pairing.candidate, depth, candidate_depths)
         yield from _print_pairing(pairing, depth)
 
 
-def _find_depth(
+def _find_parent_depth(
     pairing: Pairing, base_depths: dict[str, int], candidate_depths: dict[str, int]
-) -> int:
+) -> int | None:
     call, depths = (
         (pairing.candidate, candidate_depths)
         if pairing.candidate is not None
         else (pairing.base, base_depths)
     )
-    if call is None or call.parent_span_id not in depths:
+    if call is None or call.parent_span_id is None:
+        return None
+    return depths.get(call.parent_span_id)
+
+
+def _place_depth(place: int, parent_depth: int | None) -> int:
+    if place == 0:
         return 0
-    return depths[call.parent_span_id] + 1
+    if parent_depth is None:
+        return DETACHED_DEPTH
+    return parent_depth + 1
 
 
 def _remember_depth(call: CallReference | None, depth: int, depths: dict[str, int]) -> None:

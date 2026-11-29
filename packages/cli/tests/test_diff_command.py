@@ -106,7 +106,7 @@ def test_a_call_the_server_holds_only_half_of_is_printed(
     printed = run_irimi(local_server_url, "diff", "t3", "t1")
 
     assert printed.returncode == 0
-    assert printed.stdout.splitlines()[-1] == "- -  missing"
+    assert printed.stdout.splitlines()[-2:] == ["detached:", "  - -  missing"]
 
 
 def test_a_run_the_server_does_not_hold_exits_one_with_the_reason(
