@@ -4,7 +4,7 @@ import base64
 import codecs
 from dataclasses import dataclass
 
-from irimi._wire import JsonValue
+from irimi._wire import JsonValue, field_names
 
 BODY_LIMIT = 4 * 1024 * 1024
 
@@ -41,17 +41,20 @@ def describe_body(
 ) -> dict[str, JsonValue]:
     description = _encode(body.content, is_cut=body.is_truncated or not is_whole)
     if content_type is not None:
-        description["content_type"] = content_type
+        description[field_names.CONTENT_TYPE] = content_type
     if content_encoding is not None and content_encoding.lower() != "identity":
-        description["content_encoding"] = content_encoding
+        description[field_names.CONTENT_ENCODING] = content_encoding
     return description
 
 
 def _encode(content: bytes, is_cut: bool) -> dict[str, JsonValue]:
     try:
-        return {"encoding": "text", "data": _decode_text(content, is_cut)}
+        return {field_names.ENCODING: "text", field_names.DATA: _decode_text(content, is_cut)}
     except UnicodeDecodeError:
-        return {"encoding": "base64", "data": base64.b64encode(content).decode("ascii")}
+        return {
+            field_names.ENCODING: "base64",
+            field_names.DATA: base64.b64encode(content).decode("ascii"),
+        }
 
 
 def _decode_text(content: bytes, is_cut: bool) -> str:

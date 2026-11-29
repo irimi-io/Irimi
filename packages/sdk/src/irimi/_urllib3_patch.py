@@ -402,10 +402,7 @@ def _begin_call(
             has_streamed_body=in_memory_body is None,
         )
     except Exception:
-        if interception.is_shadow:
-            return interception.fake_undescribed_call()
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
 
 

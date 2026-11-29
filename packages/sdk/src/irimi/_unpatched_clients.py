@@ -6,7 +6,7 @@ from importlib.abc import MetaPathFinder
 from importlib.machinery import ModuleSpec
 from types import ModuleType
 
-from irimi._recording_loader import ReplayRefusal
+from irimi._replay_refusals import ReplayRefusal
 from irimi._sdk import Replay
 
 ALLOW_UNPATCHED_VARIABLE = "IRIMI_REPLAY_ALLOW_UNPATCHED"

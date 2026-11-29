@@ -71,9 +71,8 @@ def function(
     the function is not executed. `fake` is the value it returns in a replay when the recording
     has no such call, and is `None` when not given. In a process the replay's workflow starts,
     such as a `multiprocessing` worker, the function is not executed either and always returns
-    `fake`. `read=True` marks a read whose recorded
-    value is served in a replay.
-    `write` with `read`, or `fake` without `write`, raises `TypeError`.
+    `fake`. `read=True` marks a read whose recorded value is served in a replay. `write` with
+    `read`, or `fake` without `write`, raises `TypeError`.
     """
     if write and read:
         raise TypeError("irimi.function: write=True and read=True cannot be combined")

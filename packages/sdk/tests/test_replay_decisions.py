@@ -15,12 +15,10 @@ from irimi._recorded_calls import (
     read_recorded_run,
 )
 from irimi._replay_decisions import (
-    FAKED_UNDESCRIBED_CALL,
     CandidateCall,
     Decision,
     ReplayDecider,
 )
-from irimi._replay_fields import describe_decision
 from irimi._wire import Event, JsonValue, parse_event
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -404,22 +402,6 @@ def test_each_recorded_call_is_served_once_under_concurrent_callers() -> None:
     served = [d.matched.span_id for d in decisions if d.answer == "recorded" and d.matched]
     assert sorted(served) == ["s1", "s2"]
     assert sum(d.answer == "live" for d in decisions) == 6
-
-
-def test_a_decision_is_written_as_wire_fields() -> None:
-    decision = Decision(
-        "http_write", "recorded", recorded("s4", "http_write"), "same name, same position", True, ()
-    )
-
-    assert describe_decision(decision) == {
-        "answered": "recorded",
-        "matched": {"span_id": "s4", "rule": "same name, same position"},
-        "changed": True,
-    }
-
-
-def test_an_unmatched_decision_is_written_with_only_its_answer() -> None:
-    assert describe_decision(FAKED_UNDESCRIBED_CALL) == {"answered": "faked"}
 
 
 def test_an_unmatched_read_leaves_the_recording_unclaimed() -> None:

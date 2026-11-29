@@ -79,7 +79,7 @@ def _describe_root(
     allowed_unpatched: Collection[str],
 ) -> dict[str, JsonValue]:
     if label.kind == "function":
-        return {field_names.FLAGS: write_flags("unattached")}
+        return {field_names.FLAGS: write_flags(field_names.UNATTACHED)}
     deployment: dict[str, JsonValue] = {
         name: value
         for name, value in (
@@ -101,7 +101,7 @@ def _describe_root(
     if settings.environment is not None:
         fields[field_names.ENVIRONMENT] = settings.environment
     if not is_input_complete:
-        fields[field_names.FLAGS] = write_flags("not_replayable")
+        fields[field_names.FLAGS] = write_flags(field_names.NOT_REPLAYABLE)
     return fields
 
 

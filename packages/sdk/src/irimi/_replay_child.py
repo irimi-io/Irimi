@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from irimi._rebuilding import RebuildError, rebuild
-from irimi._recording_loader import ReplayRefusal
 from irimi._replay_proxy import LiveCalls, catch_escaping_calls
+from irimi._replay_refusals import ReplayRefusal
 from irimi._sdk import SDK, STORE_URL_VARIABLE, flush
 from irimi._unpatched_clients import refuse_unallowed_clients
 from irimi._wire import JsonValue, StartEvent, field_names

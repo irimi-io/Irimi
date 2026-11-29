@@ -74,22 +74,22 @@ def describe_request(
 ) -> Payload:
     url = remove_userinfo(call.url)
     request: dict[str, JsonValue] = {
-        "method": call.method,
-        "url": url,
-        "headers": replace_credential_values(call.headers),
+        field_names.METHOD: call.method,
+        field_names.URL: url,
+        field_names.HEADERS: replace_credential_values(call.headers),
     }
     size = len(url) + _measure_header_values(call.headers)
     flags: list[Flag] = list(added_flags)
     if not is_attached:
-        flags.append("unattached")
+        flags.append(field_names.UNATTACHED)
     elif call.has_streamed_body:
-        flags.append("request_body_not_recorded")
+        flags.append(field_names.REQUEST_BODY_NOT_RECORDED)
     elif call.body is not None:
         body = copy_body(call.body)
-        request["body"] = _describe_body(body, call.headers, is_whole=True)
+        request[field_names.BODY] = _describe_body(body, call.headers, is_whole=True)
         size += len(body.content)
         if body.is_truncated:
-            flags.append("request_body_truncated")
+            flags.append(field_names.REQUEST_BODY_TRUNCATED)
     fields: dict[str, JsonValue] = {field_names.REQUEST: request}
     return Payload(_add_flags(fields, flags), size)
 
@@ -136,9 +136,9 @@ def _was_closed_after_an_event(outcome: CallOutcome, body: CopiedBody | None) ->
 def _name_response_body_flags(body: CopiedBody | None, is_whole: bool) -> list[Flag]:
     flags: list[Flag] = []
     if body is not None and body.is_truncated:
-        flags.append("response_body_truncated")
+        flags.append(field_names.RESPONSE_BODY_TRUNCATED)
     if not is_whole:
-        flags.append("response_body_incomplete")
+        flags.append(field_names.RESPONSE_BODY_INCOMPLETE)
     return flags
 
 
@@ -152,12 +152,12 @@ def _describe_response(
     response: OutboundResponse, body: CopiedBody | None, is_whole: bool
 ) -> Payload:
     described: dict[str, JsonValue] = {
-        "status": response.status,
-        "headers": replace_credential_values(response.headers),
+        field_names.STATUS: response.status,
+        field_names.HEADERS: replace_credential_values(response.headers),
     }
     size = _measure_header_values(response.headers)
     if body is not None and body.content:
-        described["body"] = describe_body(
+        described[field_names.BODY] = describe_body(
             body,
             _find_header(response.headers, "content-type"),
             _find_body_encoding(response),

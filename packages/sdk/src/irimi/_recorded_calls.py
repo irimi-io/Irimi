@@ -99,11 +99,9 @@ def _find_root(starts: Mapping[str, StartEvent]) -> StartEvent:
         key=lambda start: start.seq,
     )
     if not roots:
-        raise NotReplayableError("The recording has no root call, so there is nothing to replay.")
+        raise NotReplayableError("the recording has no root call")
     if field_names.NOT_REPLAYABLE in _read_list(roots[0].fields, field_names.FLAGS):
-        raise NotReplayableError(
-            "The recording is flagged not replayable, because its input was not fully recorded."
-        )
+        raise NotReplayableError("its input was not fully recorded")
     return roots[0]
 
 

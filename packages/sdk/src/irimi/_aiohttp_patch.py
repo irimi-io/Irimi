@@ -215,10 +215,7 @@ async def _begin_call(
     try:
         call = await _translate_request(request, library)
     except Exception:
-        if interception.is_shadow:
-            return interception.fake_undescribed_call()
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
 
 

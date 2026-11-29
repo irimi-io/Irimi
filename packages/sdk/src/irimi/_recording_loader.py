@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 from irimi._delivery import REQUEST_TIMEOUT_SECONDS, Destination
+from irimi._replay_refusals import ReplayRefusal
 from irimi._wire import RUN_EVENTS_PATH, Event, JsonValue, ParsedBatch, field_names, parse_batch
-
-
-class ReplayRefusal(Exception):
-    pass
 
 
 def load_recorded_events(destination: Destination, trace_id: str) -> tuple[Event, ...]:
@@ -44,7 +41,7 @@ def _read_page(destination: Destination, trace_id: str, cursor: str | None) -> P
         raise ReplayRefusal(_explain_unreadable(destination, trace_id)) from error
     except (OSError, http.client.HTTPException) as error:
         raise ReplayRefusal(
-            f"The store at {destination.store_url} could not be reached to read run {trace_id}."
+            f"the store at {destination.store_url} could not be reached to read run {trace_id}"
         ) from error
 
 
@@ -56,9 +53,9 @@ def _read_next_cursor(value: JsonValue, destination: Destination, trace_id: str)
 
 def _explain_answer(status: int, destination: Destination, trace_id: str) -> str:
     if status == 404:
-        return f"The store at {destination.store_url} holds no run with id {trace_id}."
-    return f"The store at {destination.store_url} answered {status} when asked for run {trace_id}."
+        return f"the store at {destination.store_url} holds no run with id {trace_id}"
+    return f"the store at {destination.store_url} answered {status} when asked for run {trace_id}"
 
 
 def _explain_unreadable(destination: Destination, trace_id: str) -> str:
-    return f"The store at {destination.store_url} did not answer with the events of run {trace_id}."
+    return f"the store at {destination.store_url} did not answer with the events of run {trace_id}"

@@ -238,7 +238,7 @@ def test_an_unknown_run_id_exits_one_with_a_sentence_and_imports_nothing(
 
     assert replayed.returncode == 1
     assert replayed.stderr.splitlines() == [
-        f"The store at {local_store_url} holds no run with id no-such-run."
+        f"the store at {local_store_url} holds no run with id no-such-run"
     ]
     assert not (tmp_path / "imported").exists()
 
@@ -248,7 +248,7 @@ def test_an_unreachable_store_exits_one(run_irimi: Any, tmp_path: Path) -> None:
 
     assert replayed.returncode == 1
     assert replayed.stderr.splitlines() == [
-        f"The store at {NOTHING_LISTENS_HERE} could not be reached to read run some-run."
+        f"the store at {NOTHING_LISTENS_HERE} could not be reached to read run some-run"
     ]
 
 

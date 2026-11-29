@@ -10,7 +10,11 @@ from typing import Any
 from irimi._interception import Interception, OpenCall
 from irimi._outbound_calls import Headers, OutboundCall, OutboundResponse
 from irimi._recorded_calls import RecordedResponse
-from irimi._response_recording import ResponseRecording, end_without_response
+from irimi._response_recording import (
+    ResponseRecording,
+    end_without_response,
+    serve_built_response,
+)
 
 TRANSPORT_METHODS = (
     "HTTPTransport.handle_request",
@@ -103,10 +107,7 @@ def _begin_call(interception: Interception, request: Any, library: ModuleType) -
     try:
         call = _translate_request(request, library)
     except Exception:
-        if interception.is_shadow:
-            return interception.fake_undescribed_call()
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
 
 
@@ -117,18 +118,15 @@ def _serve_response(
     request: Any,
     library: ModuleType,
 ) -> Any:
-    try:
-        response = library.Response(
+    def build_response() -> Any:
+        return library.Response(
             served.status,
             headers=list(served.headers),
             stream=library.ByteStream(served.body),
             request=request,
         )
-    except BaseException as error:
-        end_without_response(interception, open_call, error)
-        raise
-    interception.end_served(open_call)
-    return response
+
+    return serve_built_response(interception, open_call, build_response)
 
 
 def _record_response(

@@ -19,8 +19,9 @@ from irimi._labeled_calls import RunSettings
 from irimi._patching import patch_installed_libraries
 from irimi._recorded_calls import NotReplayableError, RecordedRun, read_recorded_run
 from irimi._recording import ActiveCall, Recorder
-from irimi._recording_loader import ReplayRefusal, load_recorded_events
+from irimi._recording_loader import load_recorded_events
 from irimi._replay_decisions import Decides, ReplayDecider
+from irimi._replay_refusals import ReplayRefusal
 
 logger = logging.getLogger("irimi")
 
@@ -130,7 +131,7 @@ class Sdk:
     ) -> tuple[RecordedRun, Replay]:
         with self._lock:
             if self._is_replaying or self._first_arguments is not None:
-                raise ReplayRefusal("irimi was initialised before the replay started.")
+                raise ReplayRefusal("irimi was initialised before the replay started")
             destination = Destination(
                 store_url=_require(environment_variables, STORE_URL_VARIABLE),
                 api_key=environment_variables.get("IRIMI_API_KEY"),
@@ -230,7 +231,7 @@ class Sdk:
 def _require(environment_variables: Mapping[str, str], name: str) -> str:
     value = environment_variables.get(name)
     if not value:
-        raise ReplayRefusal(f"A replay needs {name} to be set.")
+        raise ReplayRefusal(f"a replay needs {name} to be set")
     return value
 
 
@@ -239,7 +240,7 @@ def _read_replayable_run(destination: Destination, source_run: str) -> RecordedR
     try:
         return read_recorded_run(events)
     except NotReplayableError as error:
-        raise ReplayRefusal(f"Run {source_run} cannot be replayed. {error}") from error
+        raise ReplayRefusal(f"run {source_run} cannot be replayed: {error}") from error
 
 
 SDK = Sdk(os.environ)

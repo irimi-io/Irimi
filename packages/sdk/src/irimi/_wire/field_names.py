@@ -32,6 +32,7 @@ BODY = "body"
 DATA = "data"
 ENCODING = "encoding"
 CONTENT_ENCODING = "content_encoding"
+CONTENT_TYPE = "content_type"
 METHOD = "method"
 URL = "url"
 HEADERS = "headers"
@@ -55,6 +56,9 @@ Flag = Literal[
 ]
 
 NOT_REPLAYABLE: Flag = "not_replayable"
+UNATTACHED: Flag = "unattached"
+REQUEST_BODY_TRUNCATED: Flag = "request_body_truncated"
+REQUEST_BODY_NOT_RECORDED: Flag = "request_body_not_recorded"
 UNSERIALISABLE_OUTPUT: Flag = "unserialisable_output"
 RESPONSE_BODY_TRUNCATED: Flag = "response_body_truncated"
 RESPONSE_BODY_INCOMPLETE: Flag = "response_body_incomplete"

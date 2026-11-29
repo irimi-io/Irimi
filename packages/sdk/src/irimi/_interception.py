@@ -80,6 +80,12 @@ class Interception:
             self.report_failure("record the start of an outbound call")
             return None
 
+    def begin_unreadable(self) -> OpenCall | None:
+        if self.is_shadow:
+            return self.fake_undescribed_call()
+        self.report_failure("read an outbound request")
+        return None
+
     def fake_undescribed_call(self) -> OpenCall:
         self.report_failure("describe an outbound call in a replay, so it was faked")
         decision = self._decide_undescribed_call()
