@@ -263,7 +263,7 @@ def init(
     environment: str | None = None,
     dangerously_allow_unpatched: Sequence[str] = (),
 ) -> InitResult:
-    """Start recording workflow runs and sending them to the irimi server.
+    """Start recording workflow runs, sending them to the irimi server or to local files.
 
     Call it once, at startup. Each argument falls back to an environment variable:
     `IRIMI_SERVER_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a server
@@ -311,7 +311,7 @@ def _read_client_names(names: object) -> tuple[str, ...]:
 
 
 def flush(timeout: float | None = None) -> bool:
-    """Wait until everything recorded so far has been sent to the irimi server.
+    """Wait until everything recorded so far has been sent to the irimi server or local files.
 
     Returns whether everything was sent within `timeout` seconds; with no timeout it waits until
     sending finishes or fails. It never raises. Sending already happens in the background and

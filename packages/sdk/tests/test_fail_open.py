@@ -152,16 +152,15 @@ print(irimi.flush())
 """
 
 
-def run_app(setup: str, teardown: str = "", cwd: Path | None = None, **environment: str) -> str:
-    return run_script(APP.format(setup=setup, teardown=teardown), cwd, **environment)
+def run_app(setup: str, teardown: str = "", **environment: str) -> str:
+    return run_script(APP.format(setup=setup, teardown=teardown), **environment)
 
 
-def run_script(script: str, cwd: Path | None = None, **environment: str) -> str:
+def run_script(script: str, **environment: str) -> str:
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("IRIMI_")}
     completed = subprocess.run(
         [sys.executable, "-c", script],
         env={**inherited, **environment},
-        cwd=cwd,
         capture_output=True,
         text=True,
         timeout=60,
@@ -194,12 +193,12 @@ def test_events_still_queued_at_exit_are_sent(fake_server: Any) -> None:
 
 
 @pytest.mark.parametrize("setup", ["", "irimi.init()"])
-def test_without_a_server_the_app_runs_as_before(setup: str, tmp_path: Path) -> None:
-    assert run_app(setup, teardown="print(irimi.flush())", cwd=tmp_path) == "ch_123\nTrue\n"
+def test_without_a_server_the_app_runs_as_before(setup: str) -> None:
+    assert run_app(setup, teardown="print(irimi.flush())") == "ch_123\nTrue\n"
 
 
 def test_without_a_server_runs_are_written_to_local_files_git_ignores(tmp_path: Path) -> None:
-    run_app("irimi.init()", cwd=tmp_path)
+    run_app("irimi.init()")
 
     [events_file] = (tmp_path / ".irimi" / "events").iterdir()
     batches = [json.loads(line) for line in events_file.read_text().splitlines()]
@@ -216,7 +215,7 @@ def test_without_a_server_runs_are_written_to_local_files_git_ignores(tmp_path: 
 def test_local_files_that_cannot_be_written_never_affect_the_app(tmp_path: Path) -> None:
     (tmp_path / ".irimi").write_text("not a directory")
 
-    output = run_app("irimi.init()", teardown="print(irimi.flush(10))", cwd=tmp_path)
+    output = run_app("irimi.init()", teardown="print(irimi.flush(10))")
 
     assert output == "ch_123\nFalse\n"
 

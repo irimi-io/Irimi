@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,6 +18,11 @@ SECONDS_BETWEEN_SHUTDOWN_CHECKS = 0.01
 HTTP_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 RELEASE_PATH = "/release-answers"
 RUN_EVENTS_PATTERN = re.compile(RUN_EVENTS_PATH.format(trace_id="(?P<trace_id>[^/]+)"))
+
+
+@pytest.fixture(autouse=True)
+def run_in_a_scratch_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
 
 
 class FakeServer:

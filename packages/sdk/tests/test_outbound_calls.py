@@ -274,4 +274,4 @@ def test_init_reports_the_libraries_it_patched(fake_server: Any) -> None:
     assert print_init_results(f"server_url={fake_server.url!r}") == (
         f"InitResult(mode='normal', {patched})\n" * 2
     )
-    assert print_init_results("") == "InitResult(mode='normal', patched=(), unpatched=())\n" * 2
+    assert print_init_results("") == f"InitResult(mode='normal', {patched})\n" * 2

@@ -96,6 +96,7 @@ class LocalFiles:
             with self._file_of_this_process().open("ab") as file:
                 file.write(line)
         except OSError:
+            self._file = None
             return Delivery("failed")
         return Delivery("delivered")
 

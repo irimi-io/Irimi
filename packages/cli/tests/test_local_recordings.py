@@ -53,15 +53,32 @@ def test_runs_recorded_without_a_server_are_listed_replayed_and_kept(
     assert "handle_ticket" in shown.stdout
 
 
-def test_a_half_written_batch_is_skipped_and_the_rest_is_read(
+def test_a_batch_cut_off_by_a_crash_is_left_out_and_the_runs_before_it_are_read(
     run_irimi: Any, tmp_path: Path, upstream: Any
 ) -> None:
     record_a_run(tmp_path)
     [events_file] = (tmp_path / ".irimi" / "events").iterdir()
-    with events_file.open("a") as torn:
-        torn.write('{"events": [{"id": ')
+    with events_file.open("a") as cut_off:
+        cut_off.write('{"events": [{"id": ')
 
     listed = run_irimi("", "runs", "--json", cwd=tmp_path)
 
+    assert listed.returncode == 0
     assert len(json.loads(listed.stdout)["runs"]) == 1
-    assert "irimi skipped 1 recorded batches" in listed.stderr
+
+
+def test_runs_recorded_after_a_command_are_read_by_the_next_one_and_none_twice(
+    run_irimi: Any, tmp_path: Path, upstream: Any
+) -> None:
+    record_a_run(tmp_path)
+    run_irimi("", "runs", cwd=tmp_path)
+    with next((tmp_path / ".irimi" / "events").iterdir()).open("a") as garbled:
+        garbled.write("not json\n")
+    record_a_run(tmp_path)
+
+    first = run_irimi("", "runs", "--json", cwd=tmp_path)
+    second = run_irimi("", "runs", "--json", cwd=tmp_path)
+
+    assert len(json.loads(second.stdout)["runs"]) == 2
+    assert "irimi skipped 1 recorded batches" in first.stderr
+    assert second.stderr == ""

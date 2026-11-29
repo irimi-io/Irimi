@@ -19,6 +19,11 @@ FIRST_EVENT_TIME = 1_795_341_600_000_000_000
 
 
 @pytest.fixture(autouse=True)
+def run_in_a_scratch_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
 def clear_proxy_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in PROXY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
