@@ -1,4 +1,3 @@
-import json
 import os
 import signal
 import sqlite3
@@ -14,27 +13,9 @@ IRIMI = Path(sys.executable).parent / "irimi"
 NOTHING_LISTENS_HERE = "http://127.0.0.1:1"
 
 
-def start(trace: str, span: str, name: str, time: int, **fields: Any) -> dict[str, Any]:
-    return {
-        "id": f"{trace}-{span}-start",
-        "type": "start",
-        "trace_id": trace,
-        "span_id": span,
-        "time_unix_nano": str(time),
-        "parent_span_id": None,
-        "kind": "workflow",
-        "name": name,
-        "seq": 0,
-        **fields,
-    }
-
-
-def post_events(server_url: str, *events: dict[str, Any]) -> None:
-    body = json.dumps({"events": events}).encode()
-    urllib.request.urlopen(urllib.request.Request(f"{server_url}/v1/events", data=body)).close()
-
-
-def test_a_run_with_gaps_and_odd_values_is_printed(local_server_url: str, run_irimi: Any) -> None:
+def test_a_run_with_gaps_and_odd_values_is_printed(
+    local_server_url: str, run_irimi: Any, start_event: Any, post_events: Any
+) -> None:
     ended_only = {
         "id": "e9",
         "type": "end",
@@ -45,9 +26,11 @@ def test_a_run_with_gaps_and_odd_values_is_printed(local_server_url: str, run_ir
     }
     post_events(
         local_server_url,
-        start("t1", "s1", "run", 100, flags="odd"),
-        start("t1", "s2", "step", 110, parent_span_id="s1", kind="added_later", seq=1),
-        ended_only,
+        [
+            start_event("t1", "s1", "run", 100, flags="odd"),
+            start_event("t1", "s2", "step", 110, parent_span_id="s1", kind="added_later", seq=1),
+            ended_only,
+        ],
     )
 
     tree = run_irimi(local_server_url, "runs", "t1")
@@ -65,17 +48,19 @@ def test_a_run_with_gaps_and_odd_values_is_printed(local_server_url: str, run_ir
 
 
 def test_a_run_whose_id_uses_every_kind_of_id_character_is_shown(
-    local_server_url: str, run_irimi: Any
+    local_server_url: str, run_irimi: Any, start_event: Any, post_events: Any
 ) -> None:
-    post_events(local_server_url, start("A-b_1", "s1", "run", 100))
+    post_events(local_server_url, [start_event("A-b_1", "s1", "run", 100)])
 
     shown = run_irimi(local_server_url, "runs", "A-b_1")
 
     assert (shown.returncode, shown.stdout.splitlines()[0]) == (0, "run  A-b_1  unfinished")
 
 
-def test_the_next_page_is_named(local_server_url: str, run_irimi: Any) -> None:
-    post_events(local_server_url, *(start(f"t{n}", "s1", "run", n) for n in (1, 2, 3)))
+def test_the_next_page_is_named(
+    local_server_url: str, run_irimi: Any, start_event: Any, post_events: Any
+) -> None:
+    post_events(local_server_url, [start_event(f"t{n}", "s1", "run", n) for n in (1, 2, 3)])
 
     first = run_irimi(local_server_url, "runs", "--limit", "2")
     cursor = first.stdout.splitlines()[-1].removeprefix("next page: --cursor ")
@@ -103,16 +88,21 @@ def test_an_empty_server_lists_no_runs(local_server_url: str, run_irimi: Any) ->
     ],
 )
 def test_a_failure_is_one_line_on_stderr_and_a_non_zero_exit(
-    local_server_url: str, run_irimi: Any, arguments: list[str], server_url: str | None
+    local_server_url: str,
+    run_irimi: Any,
+    arguments: list[str],
+    server_url: str | None,
+    start_event: Any,
+    post_events: Any,
 ) -> None:
     post_events(
         local_server_url,
-        *(
-            start("deeper-than-can-be-shown", f"s{depth}", "step", depth, **parent)
+        [
+            start_event("deeper-than-can-be-shown", f"s{depth}", "step", depth, **parent)
             for depth, parent in enumerate(
                 [{}, *({"parent_span_id": f"s{depth}"} for depth in range(399))]
             )
-        ),
+        ],
     )
 
     result = run_irimi(local_server_url if server_url is None else server_url, *arguments)
@@ -122,9 +112,9 @@ def test_a_failure_is_one_line_on_stderr_and_a_non_zero_exit(
 
 
 def test_an_answer_that_is_not_the_servers_is_a_failure(
-    local_server_url: str, run_irimi: Any
+    local_server_url: str, run_irimi: Any, start_event: Any, post_events: Any
 ) -> None:
-    post_events(local_server_url, start("t1", "s1", "run", 100))
+    post_events(local_server_url, [start_event("t1", "s1", "run", 100)])
 
     result = run_irimi(f"{local_server_url}/v1/runs/t1/events?ignored=", "runs")
 
@@ -132,8 +122,10 @@ def test_an_answer_that_is_not_the_servers_is_a_failure(
     assert (result.stdout, len(result.stderr.splitlines())) == ("", 1)
 
 
-def test_a_reader_that_stops_early_gets_no_error(local_server_url: str) -> None:
-    post_events(local_server_url, *(start(f"t{n}", "s1", "run " * 200, n) for n in range(200)))
+def test_a_reader_that_stops_early_gets_no_error(
+    local_server_url: str, start_event: Any, post_events: Any
+) -> None:
+    post_events(local_server_url, [start_event(f"t{n}", "s1", "run " * 200, n) for n in range(200)])
 
     listing = subprocess.Popen(
         [IRIMI, "runs", "--limit", "200"],

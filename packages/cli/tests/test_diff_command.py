@@ -1,6 +1,9 @@
 import json
 import urllib.request
+from collections.abc import Callable
 from typing import Any
+
+import pytest
 
 Row = tuple[str, str | None, str, str, dict[str, Any], dict[str, Any]]
 
@@ -20,32 +23,6 @@ workflow handle_ticket  changed
 """
 
 
-def post_events(server_url: str, events: list[dict[str, Any]]) -> None:
-    body = json.dumps({"events": events}).encode()
-    request = urllib.request.Request(f"{server_url}/v1/events", data=body, method="POST")
-    with urllib.request.urlopen(request, timeout=10) as answer:
-        assert answer.status == 200
-
-
-def write_events(trace: str, rows: list[Row]) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    for place, (span, parent, kind, name, start_fields, end_fields) in enumerate(rows):
-        start = {"type": "start", "parent_span_id": parent, "kind": kind, "name": name}
-        events.append({**event(trace, span, "start", place), **start, "seq": place, **start_fields})
-        events.append({**event(trace, span, "end", place), **end_fields})
-    return events
-
-
-def event(trace: str, span: str, event_type: str, place: int) -> dict[str, Any]:
-    return {
-        "id": f"{trace}-{span}-{event_type}",
-        "type": event_type,
-        "trace_id": trace,
-        "span_id": span,
-        "time_unix_nano": str(1_795_341_600_000_000_000 + place),
-    }
-
-
 def ticket_rows(output: str, version: str) -> list[Row]:
     refund_input = {"write": True, "input": {"args": ["T-1", version], "kwargs": {}}}
     charge_request = {"request": {"method": "GET", "url": "https://x/v1/charges"}}
@@ -63,15 +40,21 @@ def ticket_rows(output: str, version: str) -> list[Row]:
     ]
 
 
-def record_two_runs(server_url: str) -> None:
-    audit_request = {"request": {"method": "POST", "url": "https://x/v1/audit"}}
-    audit: Row = ("s4", "s1", "http", "POST /v1/audit", audit_request, {"status": "ok"})
-    post_events(server_url, write_events("t1", ticket_rows("Refund issued", "v1")))
-    post_events(server_url, write_events("t2", [*ticket_rows("Refund issued again", "v2"), audit]))
+@pytest.fixture
+def record_two_runs(post_events: Any, record_calls: Any) -> Callable[[str], None]:
+    def record(server_url: str) -> None:
+        audit_request = {"request": {"method": "POST", "url": "https://x/v1/audit"}}
+        audit: Row = ("s4", "s1", "http", "POST /v1/audit", audit_request, {"status": "ok"})
+        post_events(server_url, record_calls("t1", ticket_rows("Refund issued", "v1")))
+        post_events(
+            server_url, record_calls("t2", [*ticket_rows("Refund issued again", "v2"), audit])
+        )
+
+    return record
 
 
 def test_two_runs_are_printed_call_by_call_with_what_changed(
-    local_server_url: str, run_irimi: Any
+    local_server_url: str, run_irimi: Any, record_two_runs: Any
 ) -> None:
     record_two_runs(local_server_url)
 
@@ -81,7 +64,9 @@ def test_two_runs_are_printed_call_by_call_with_what_changed(
     assert printed.stdout == PRINTED_DIFF
 
 
-def test_json_prints_the_servers_own_document(local_server_url: str, run_irimi: Any) -> None:
+def test_json_prints_the_servers_own_document(
+    local_server_url: str, run_irimi: Any, record_two_runs: Any
+) -> None:
     record_two_runs(local_server_url)
     body = json.dumps({"base": "t1", "candidate": "t2"}).encode()
     request = urllib.request.Request(f"{local_server_url}/api/v1/diffs", data=body, method="POST")
@@ -93,9 +78,11 @@ def test_json_prints_the_servers_own_document(local_server_url: str, run_irimi: 
     assert printed.stdout.encode() == server_document
 
 
-def test_a_long_value_is_only_said_to_have_changed(local_server_url: str, run_irimi: Any) -> None:
+def test_a_long_value_is_only_said_to_have_changed(
+    local_server_url: str, run_irimi: Any, record_two_runs: Any, post_events: Any, record_calls: Any
+) -> None:
     record_two_runs(local_server_url)
-    post_events(local_server_url, write_events("t3", ticket_rows("x" * 200, "v1")))
+    post_events(local_server_url, record_calls("t3", ticket_rows("x" * 200, "v1")))
 
     printed = run_irimi(local_server_url, "diff", "t1", "t3")
 
@@ -103,12 +90,17 @@ def test_a_long_value_is_only_said_to_have_changed(local_server_url: str, run_ir
 
 
 def test_a_call_the_server_holds_only_half_of_is_printed(
-    local_server_url: str, run_irimi: Any
+    local_server_url: str,
+    run_irimi: Any,
+    record_two_runs: Any,
+    post_events: Any,
+    record_calls: Any,
+    end_event: Any,
 ) -> None:
     record_two_runs(local_server_url)
-    half_call = {**event("t3", "s9", "end", 9), "status": "ok"}
+    half_call = end_event("t3", "s9", 1_795_341_600_000_000_009, status="ok")
     post_events(
-        local_server_url, [*write_events("t3", ticket_rows("Refund issued", "v1")), half_call]
+        local_server_url, [*record_calls("t3", ticket_rows("Refund issued", "v1")), half_call]
     )
 
     printed = run_irimi(local_server_url, "diff", "t3", "t1")
@@ -118,7 +110,7 @@ def test_a_call_the_server_holds_only_half_of_is_printed(
 
 
 def test_a_run_the_server_does_not_hold_exits_one_with_the_reason(
-    local_server_url: str, run_irimi: Any
+    local_server_url: str, run_irimi: Any, record_two_runs: Any
 ) -> None:
     record_two_runs(local_server_url)
 
