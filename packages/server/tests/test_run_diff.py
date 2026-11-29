@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from irimi_server.diff_documents import parse_diff, write_diff
-from irimi_server.reader_documents import ReaderDocumentError
+from irimi_server.document_reading import ReaderDocumentError
 
 Row = tuple[str, str | None, str, str, dict[str, Any], dict[str, Any] | None]
 REFUSAL = 'expected {"base": "<run id>", "candidate": "<run id>"}'
