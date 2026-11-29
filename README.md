@@ -11,8 +11,6 @@ This installs the SDK, the `irimi` command and the irimi server, and needs Pytho
 An app that only records can `pip install irimi-sdk` instead: the SDK alone, with no dependencies,
 on Python 3.10 or newer.
 
-Early development: the rebuild is not released yet.
-
 ## Replay a run
 
 A replay runs a recorded run's workflow as the code is now, answers its calls from the recording,
