@@ -13,6 +13,7 @@ from irimi._wire.field_names import (
     REQUEST,
     RESPONSE,
     STATUS,
+    TEXT,
 )
 
 from irimi_server.diff_documents import (
@@ -32,7 +33,6 @@ COMPARED_FIELDS = (INPUT, OUTPUT, ERROR, REQUEST, RESPONSE)
 IGNORED_PATHS: tuple[JsonPath, ...] = ((REQUEST, HEADERS), (RESPONSE, HEADERS))
 FIELDS_WITH_A_BODY = frozenset({REQUEST, RESPONSE})
 OUTPUT_FIELDS = (OUTPUT, ERROR, STATUS)
-TEXT_ENCODING = "text"
 
 
 def build_diff(base: RunTree, candidate: RunTree) -> Diff:
@@ -90,7 +90,7 @@ def _parse_json_body(message: JsonValue) -> JsonValue:
     if not isinstance(message, dict) or not isinstance(body, dict):
         return message
     data = body.get(DATA)
-    if body.get(ENCODING) != TEXT_ENCODING or not isinstance(data, str):
+    if body.get(ENCODING) != TEXT or not isinstance(data, str):
         return message
     parsed = _parse_json_text(data)
     if parsed is None:

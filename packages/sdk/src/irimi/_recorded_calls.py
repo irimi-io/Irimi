@@ -161,7 +161,7 @@ def _decode_body(description: Mapping[str, JsonValue]) -> bytes | None:
     data = description.get(field_names.DATA)
     if not isinstance(data, str):
         return b""
-    if description.get(field_names.ENCODING) == "base64":
+    if description.get(field_names.ENCODING) == field_names.BASE64:
         try:
             return base64.b64decode(data)
         except ValueError:
@@ -199,7 +199,7 @@ def _key_body(description: Mapping[str, JsonValue]) -> JsonValue:
         return None
     encoding = description.get(field_names.ENCODING)
     data = description.get(field_names.DATA)
-    if encoding == "text" and isinstance(data, str):
+    if encoding == field_names.TEXT and isinstance(data, str):
         try:
             parsed: JsonValue = json.loads(data)
         except ValueError:
