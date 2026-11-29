@@ -4,12 +4,12 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from irimi._delivery import Destination, ServerClient
+from irimi._delivery import Delivery, Destination, LocalFiles, ServerClient
 from irimi._divergence import DivergenceFlagging
 from irimi._drops import DropTally
 from irimi._exporter import Exporter
@@ -22,6 +22,7 @@ from irimi._recording import ActiveCall, Recorder
 from irimi._recording_loader import load_recorded_events
 from irimi._replay_decisions import Decides, ReplayDecider
 from irimi._replay_refusals import ReplayRefusal
+from irimi._wire import LOCAL_EVENTS_DIRECTORY, Event
 
 logger = logging.getLogger("irimi")
 
@@ -146,7 +147,7 @@ class Sdk:
                 replay_source_run=source_run,
             )
             decider = DivergenceFlagging(ReplayDecider(recorded_run.calls), recorded_run.calls)
-            recorder = self._start_exporting(destination)
+            recorder = self._start_exporting(ServerClient(destination).send_batch)
             interception = Interception(recorder, self.report_failure, decider, live_calls)
             replay = Replay(source_run, decider, interception)
             report = patch_installed_libraries(interception)
@@ -203,33 +204,37 @@ class Sdk:
         environment_variables: Mapping[str, str],
         working_directory: Path,
     ) -> InitResult:
-        server_url = arguments.server_url or environment_variables.get(SERVER_URL_VARIABLE)
-        if not server_url:
-            logger.warning(
-                "irimi has no server URL, so nothing is recorded; set %s", SERVER_URL_VARIABLE
-            )
-            return NORMAL_RUN
-        destination = Destination(
-            server_url=server_url,
-            api_key=arguments.api_key or environment_variables.get("IRIMI_API_KEY"),
-        )
         settings = RunSettings(
             environment=arguments.environment or environment_variables.get("IRIMI_ENVIRONMENT"),
             version=arguments.version or environment_variables.get("IRIMI_VERSION"),
             commit=find_commit(working_directory),
         )
-        recorder = self._start_exporting(destination)
+        send_batch = _choose_where_to_send(arguments, environment_variables, working_directory)
+        recorder = self._start_exporting(send_batch)
         report = patch_installed_libraries(Interception(recorder, self.report_failure))
         self.recording = Recording(recorder, settings)
         return InitResult(mode="normal", patched=report.patched, unpatched=report.unpatched)
 
-    def _start_exporting(self, destination: Destination) -> Recorder:
-        self._exporter = Exporter(ServerClient(destination).send_batch, self._drops)
+    def _start_exporting(self, send_batch: Callable[[tuple[Event, ...]], Delivery]) -> Recorder:
+        self._exporter = Exporter(send_batch, self._drops)
         return Recorder(self._exporter.enqueue, time.time_ns)
 
     @property
     def _is_replaying(self) -> bool:
         return self.recording is not None and self.recording.replay is not None
+
+
+def _choose_where_to_send(
+    arguments: InitArguments, environment_variables: Mapping[str, str], working_directory: Path
+) -> Callable[[tuple[Event, ...]], Delivery]:
+    server_url = arguments.server_url or environment_variables.get(SERVER_URL_VARIABLE)
+    if not server_url:
+        return LocalFiles(working_directory / LOCAL_EVENTS_DIRECTORY).send_batch
+    destination = Destination(
+        server_url=server_url,
+        api_key=arguments.api_key or environment_variables.get("IRIMI_API_KEY"),
+    )
+    return ServerClient(destination).send_batch
 
 
 def _require(environment_variables: Mapping[str, str], name: str) -> str:
@@ -258,11 +263,13 @@ def init(
     environment: str | None = None,
     dangerously_allow_unpatched: Sequence[str] = (),
 ) -> InitResult:
-    """Start recording workflow runs and sending them to the irimi server.
+    """Start recording workflow runs, sending them to the irimi server or to local files.
 
     Call it once, at startup. Each argument falls back to an environment variable:
     `IRIMI_SERVER_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a server
-    URL nothing is recorded. `version` names the deployment and falls back to the git commit.
+    URL, runs are recorded to files in `.irimi` in the working directory, and the `irimi` command
+    run from that directory reads them. `version` names the deployment and falls back to the git
+    commit.
 
     A replay stops when it finds a client irimi cannot intercept, such as a database driver: once
     the workflow's module has been imported, and again whenever the workflow imports one later.
@@ -273,8 +280,8 @@ def init(
     In a process a replay's workflow starts, such as a `multiprocessing` worker, it records
     nothing and returns mode "shadow".
 
-    It never raises and never blocks: if the server cannot be reached, recording is dropped and
-    the app carries on. A second call is ignored.
+    It never raises and never blocks: if the server cannot be reached or the files cannot be
+    written, recording is dropped and the app carries on. A second call is ignored.
     """
     try:
         arguments = InitArguments(
@@ -304,7 +311,7 @@ def _read_client_names(names: object) -> tuple[str, ...]:
 
 
 def flush(timeout: float | None = None) -> bool:
-    """Wait until everything recorded so far has been sent to the irimi server.
+    """Wait until everything recorded so far has been sent to the irimi server or local files.
 
     Returns whether everything was sent within `timeout` seconds; with no timeout it waits until
     sending finishes or fails. It never raises. Sending already happens in the background and

@@ -9,11 +9,13 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from irimi._sdk import SERVER_URL_VARIABLE
+from irimi._wire import LOCAL_DIRECTORY
 from irimi_server.diff_documents import DIFFS_PATH, DiffRequest, parse_diff, write_diff_request
 from irimi_server.document_reading import ReaderDocumentError
 from irimi_server.local_server import LocalServerError, serve_local_server
 from irimi_server.reader_documents import RUN_PATH, RUNS_PATH, parse_run, parse_run_page
 
+from irimi_cli.local_recordings import find_local_recordings, serve_local_recordings
 from irimi_cli.printing import print_diff, print_run_list, print_run_tree
 from irimi_cli.replay_command import replay_run
 from irimi_cli.server_client import ServerError, ask_server, read_from_server
@@ -45,9 +47,21 @@ def _run_command(options: argparse.Namespace) -> int:
         )
         return 0
     server_url = options.server_url or os.environ.get(SERVER_URL_VARIABLE)
-    if not server_url:
-        print(f"no server address: pass --server-url or set {SERVER_URL_VARIABLE}", file=sys.stderr)
+    if server_url:
+        return _read_from(server_url, options)
+    local_recordings = find_local_recordings(Path.cwd())
+    if local_recordings is None:
+        print(
+            f"no server address: pass --server-url or set {SERVER_URL_VARIABLE}, "
+            f"or run irimi where the app records to {LOCAL_DIRECTORY}",
+            file=sys.stderr,
+        )
         return USAGE_ERROR
+    with serve_local_recordings(local_recordings) as local_server_url:
+        return _read_from(local_server_url, options)
+
+
+def _read_from(server_url: str, options: argparse.Namespace) -> int:
     if options.command == "replay":
         return _replay(server_url, options.run_id, options.allowed_unpatched, options.diff)
     if options.command == "diff":
@@ -101,7 +115,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _build_server_url_option() -> argparse.ArgumentParser:
     option = argparse.ArgumentParser(add_help=False)
-    option.add_argument("--server-url", help=f"the server's address, else {SERVER_URL_VARIABLE}")
+    option.add_argument(
+        "--server-url",
+        help=f"the server's address, else {SERVER_URL_VARIABLE}, else runs in {LOCAL_DIRECTORY}",
+    )
     return option
 
 

@@ -18,6 +18,7 @@ from irimi._wire.events import (
 )
 from irimi._wire.field_names import Flag, write_flags
 from irimi._wire.json_value import JsonValue
+from irimi._wire.local_files import LOCAL_DIRECTORY, LOCAL_EVENTS_DIRECTORY, LOCAL_EVENTS_SUFFIX
 from irimi._wire.markers import (
     escape_reserved_key,
     escape_reserved_keys,
@@ -29,6 +30,9 @@ from irimi._wire.markers import (
 
 __all__ = [
     "EVENTS_PATH",
+    "LOCAL_DIRECTORY",
+    "LOCAL_EVENTS_DIRECTORY",
+    "LOCAL_EVENTS_SUFFIX",
     "RUN_EVENTS_PATH",
     "WIRE_VERSION",
     "Batch",
