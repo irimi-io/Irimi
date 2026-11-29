@@ -80,14 +80,30 @@ class Interception:
             self.report_failure("record the start of an outbound call")
             return None
 
+    def begin_unreadable(self) -> OpenCall | None:
+        if self.is_shadow:
+            return self.fake_undescribed_call()
+        self.report_failure("read an outbound request")
+        return None
+
     def fake_undescribed_call(self) -> OpenCall:
         self.report_failure("describe an outbound call in a replay, so it was faked")
+        decision = self._decide_undescribed_call()
         try:
             call = self.recorder.begin_detached_call("http", UNDESCRIBED_CALL_NAME, Payload({}, 0))
         except Exception:
             self.report_failure("record an undescribed outbound call")
             call = None
-        return OpenCall(call, False, FAKED_UNDESCRIBED_CALL, GENERIC_FAKE_RESPONSE)
+        return OpenCall(call, False, decision, GENERIC_FAKE_RESPONSE)
+
+    def _decide_undescribed_call(self) -> Decision:
+        if self._decider is None:
+            return FAKED_UNDESCRIBED_CALL
+        try:
+            return self._decider.decide_undescribed_call(FAKED_UNDESCRIBED_CALL.role)
+        except Exception:
+            self.report_failure("decide an undescribed outbound call in a replay")
+            return FAKED_UNDESCRIBED_CALL
 
     def end_served(self, open_call: OpenCall) -> None:
         served = open_call.served_response

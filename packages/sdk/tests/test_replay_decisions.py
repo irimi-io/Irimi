@@ -15,12 +15,10 @@ from irimi._recorded_calls import (
     read_recorded_run,
 )
 from irimi._replay_decisions import (
-    FAKED_UNDESCRIBED_CALL,
     CandidateCall,
     Decision,
     ReplayDecider,
 )
-from irimi._replay_fields import describe_decision
 from irimi._wire import Event, JsonValue, parse_event
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -406,22 +404,6 @@ def test_each_recorded_call_is_served_once_under_concurrent_callers() -> None:
     assert sum(d.answer == "live" for d in decisions) == 6
 
 
-def test_a_decision_is_written_as_wire_fields() -> None:
-    decision = Decision(
-        "http_write", "recorded", recorded("s4", "http_write"), "same name, same position", True, ()
-    )
-
-    assert describe_decision(decision) == {
-        "answered": "recorded",
-        "matched": {"span_id": "s4", "rule": "same name, same position"},
-        "changed": True,
-    }
-
-
-def test_an_unmatched_decision_is_written_with_only_its_answer() -> None:
-    assert describe_decision(FAKED_UNDESCRIBED_CALL) == {"answered": "faked"}
-
-
 def test_an_unmatched_read_leaves_the_recording_unclaimed() -> None:
     decider = ReplayDecider((recorded("s1", "http_read", key="charge"),))
 
@@ -444,3 +426,46 @@ def test_a_claimed_recorded_write_is_not_paired_again() -> None:
     assert second.answer == "faked"
     assert second.matched is None
     assert second.flags == ("new_write",)
+
+
+LOOK_UP_INPUT: JsonValue = {"args": [], "kwargs": {}}
+INNER_POST_URL = "https://example.com/x"
+
+
+def read_wrapping_a_post() -> list[Event]:
+    request = {"method": "POST", "url": INNER_POST_URL, "body": json_body('{"q": 1}')}
+    return [
+        root(),
+        start("read", 1, "function", "look_up", "root", read=True, input=LOOK_UP_INPUT),
+        start("inner", 2, "http", "POST example.com/x", "read", request=request),
+        end("inner", response={"status": 200, "headers": {}}),
+        end("read", output="found"),
+    ]
+
+
+def post_candidate(body: JsonValue) -> CandidateCall:
+    return candidate("http_write", ["POST", INNER_POST_URL, body], "POST example.com/x")
+
+
+def test_a_read_answered_from_the_recording_claims_the_calls_made_inside_it() -> None:
+    decider = ReplayDecider(read_recorded_run(read_wrapping_a_post()).calls)
+
+    read = decider.decide(candidate("read_function", LOOK_UP_INPUT, "look_up"))
+    later_post = decider.decide(post_candidate({"q": 2}))
+
+    assert read.answer == "recorded"
+    assert (later_post.answer, later_post.matched, later_post.flags) == (
+        "faked",
+        None,
+        ("new_write",),
+    )
+
+
+def test_a_read_that_goes_live_leaves_the_calls_inside_it_to_be_matched() -> None:
+    decider = ReplayDecider(read_recorded_run(read_wrapping_a_post()).calls)
+
+    read = decider.decide(candidate("read_function", {"args": ["other"], "kwargs": {}}, "look_up"))
+    inner_post = decider.decide(post_candidate({"q": 1}))
+
+    assert read.answer == "live"
+    assert (inner_post.answer, inner_post.rule) == ("recorded", "same request")

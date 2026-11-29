@@ -195,6 +195,21 @@ def test_without_a_store_the_app_runs_as_before(setup: str) -> None:
     assert run_app(setup, teardown="print(irimi.flush())") == "ch_123\nTrue\n"
 
 
+@pytest.mark.parametrize("allowed", ["None", "['psycopg', 7]", "7"])
+def test_an_unusable_replay_only_argument_does_not_stop_recording(
+    fake_store: Any, allowed: str
+) -> None:
+    output = run_app(
+        f"irimi.init(store_url={fake_store.url!r}, dangerously_allow_unpatched={allowed})",
+        teardown="print(irimi.flush())",
+    )
+
+    events = fake_store.take_events()
+
+    assert output == "ch_123\nTrue\n"
+    assert [event["type"] for event in events] == ["start", "start", "end", "end"]
+
+
 @pytest.mark.parametrize(
     "answer", [b'{"refused": [{"index": 0, "reason": "events[0].id: missing"}]}', b"<html>"]
 )

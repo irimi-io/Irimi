@@ -4,12 +4,13 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from irimi._delivery import Destination, StoreClient
+from irimi._divergence import DivergenceFlagging
 from irimi._drops import DropTally
 from irimi._exporter import Exporter
 from irimi._git import find_commit
@@ -18,13 +19,25 @@ from irimi._labeled_calls import RunSettings
 from irimi._patching import patch_installed_libraries
 from irimi._recorded_calls import NotReplayableError, RecordedRun, read_recorded_run
 from irimi._recording import ActiveCall, Recorder
-from irimi._recording_loader import ReplayRefusal, load_recorded_events
+from irimi._recording_loader import load_recorded_events
 from irimi._replay_decisions import Decides, ReplayDecider
+from irimi._replay_refusals import ReplayRefusal
 
 logger = logging.getLogger("irimi")
 
 STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
+IGNORED_CLIENT_NAME_WARNING = (
+    "irimi.init ignored a dangerously_allow_unpatched value that is not a client name"
+)
+REPLAY_FAILURE_CONSEQUENCE = (
+    "the replay carries on, faking any call irimi could not decide, "
+    "and its recording may be incomplete"
+)
+REPLAY_WORKER_WARNING = (
+    "irimi is inside a worker process of a replay: labeled writes here are faked, "
+    "and nothing here is recorded"
+)
 
 
 @dataclass(frozen=True)
@@ -68,11 +81,14 @@ class Recording:
 
 
 NORMAL_RUN = InitResult(mode="normal", patched=(), unpatched=())
+REPLAY_WORKER = InitResult(mode="shadow", patched=(), unpatched=())
 
 
 class Sdk:
-    def __init__(self) -> None:
+    def __init__(self, environment_variables: Mapping[str, str]) -> None:
         self.recording: Recording | None = None
+        self._is_inside_replay = bool(environment_variables.get(REPLAY_RUN_VARIABLE))
+        self._has_warned_of_replay_worker = False
         self._lock = threading.Lock()
         self._exporter: Exporter | None = None
         self._first_arguments: InitArguments | None = None
@@ -92,15 +108,20 @@ class Sdk:
             if replay is not None:
                 replay.allowed_unpatched.update(arguments.dangerously_allow_unpatched)
                 return self._first_result
-            if self._first_arguments is not None:
-                if arguments != self._first_arguments:
-                    logger.warning("irimi.init was called again with different arguments; ignored")
-                return self._first_result
-            self._first_arguments = arguments
-            self._first_result = self._start_recording(
-                arguments, environment_variables, working_directory
-            )
-            return self._first_result
+            if not self._is_inside_replay:
+                return self._init_once(arguments, environment_variables, working_directory)
+        self.warn_once_of_replay_worker()
+        return REPLAY_WORKER
+
+    def is_replay_worker(self) -> bool:
+        return self._is_inside_replay and not self._is_replaying
+
+    def warn_once_of_replay_worker(self) -> None:
+        with self._lock:
+            is_first_warning = not self._has_warned_of_replay_worker
+            self._has_warned_of_replay_worker = True
+        if is_first_warning:
+            logger.warning(REPLAY_WORKER_WARNING)
 
     def start_replay(
         self,
@@ -110,7 +131,7 @@ class Sdk:
     ) -> tuple[RecordedRun, Replay]:
         with self._lock:
             if self._is_replaying or self._first_arguments is not None:
-                raise ReplayRefusal("irimi was initialised before the replay started.")
+                raise ReplayRefusal("irimi was initialised before the replay started")
             destination = Destination(
                 store_url=_require(environment_variables, STORE_URL_VARIABLE),
                 api_key=environment_variables.get("IRIMI_API_KEY"),
@@ -123,7 +144,7 @@ class Sdk:
                 commit=find_commit(working_directory),
                 replay_source_run=source_run,
             )
-            decider = ReplayDecider(recorded_run.calls)
+            decider = DivergenceFlagging(ReplayDecider(recorded_run.calls), recorded_run.calls)
             recorder = self._start_exporting(destination)
             interception = Interception(recorder, self.report_failure, decider, live_calls)
             replay = Replay(source_run, decider, interception)
@@ -153,7 +174,24 @@ class Sdk:
             return import_path in self._registered_workflows
 
     def report_failure(self, action: str) -> None:
-        self._drops.record(1, f"irimi failed to {action}; the app is unaffected", True)
+        consequence = REPLAY_FAILURE_CONSEQUENCE if self._is_replaying else "the app is unaffected"
+        self._drops.record(1, f"irimi failed to {action}; {consequence}", True)
+
+    def _init_once(
+        self,
+        arguments: InitArguments,
+        environment_variables: Mapping[str, str],
+        working_directory: Path,
+    ) -> InitResult:
+        if self._first_arguments is not None:
+            if arguments != self._first_arguments:
+                logger.warning("irimi.init was called again with different arguments; ignored")
+            return self._first_result
+        self._first_arguments = arguments
+        self._first_result = self._start_recording(
+            arguments, environment_variables, working_directory
+        )
+        return self._first_result
 
     def _start_recording(
         self,
@@ -193,7 +231,7 @@ class Sdk:
 def _require(environment_variables: Mapping[str, str], name: str) -> str:
     value = environment_variables.get(name)
     if not value:
-        raise ReplayRefusal(f"A replay needs {name} to be set.")
+        raise ReplayRefusal(f"a replay needs {name} to be set")
     return value
 
 
@@ -202,10 +240,10 @@ def _read_replayable_run(destination: Destination, source_run: str) -> RecordedR
     try:
         return read_recorded_run(events)
     except NotReplayableError as error:
-        raise ReplayRefusal(f"Run {source_run} cannot be replayed. {error}") from error
+        raise ReplayRefusal(f"run {source_run} cannot be replayed: {error}") from error
 
 
-SDK = Sdk()
+SDK = Sdk(os.environ)
 
 
 def init(
@@ -228,6 +266,9 @@ def init(
     clients a replay may run with anyway, once every write through them is labeled
     `@irimi.function(write=True)`. It has no effect outside a replay.
 
+    In a process a replay's workflow starts, such as a `multiprocessing` worker, it records
+    nothing and returns mode "shadow".
+
     It never raises and never blocks: if the store cannot be reached, recording is dropped and
     the app carries on. A second call is ignored.
     """
@@ -245,8 +286,17 @@ def init(
         return NORMAL_RUN
 
 
-def _read_client_names(names: Sequence[str]) -> tuple[str, ...]:
-    return (names,) if isinstance(names, str) else tuple(names)
+def _read_client_names(names: object) -> tuple[str, ...]:
+    if isinstance(names, str):
+        return (names,)
+    try:
+        listed = tuple(names) if isinstance(names, Iterable) else (names,)
+    except Exception:
+        listed = (names,)
+    client_names = tuple(name for name in listed if isinstance(name, str))
+    if len(client_names) < len(listed):
+        logger.warning(IGNORED_CLIENT_NAME_WARNING)
+    return client_names
 
 
 def flush(timeout: float | None = None) -> bool:

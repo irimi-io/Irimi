@@ -39,9 +39,10 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
     pool_class: Any = getattr(library, "HTTPConnectionPool", None)
     connection_class: Any = getattr(pool_class, "ConnectionCls", None)
     response_class: Any = getattr(library, "HTTPResponse", None)
-    if not _sends_one_request(getattr(pool_class, "_make_request", None)):
+    is_shadow = interception.is_shadow
+    if not _sends_one_request(getattr(pool_class, "_make_request", None), is_shadow):
         return False
-    if not _serves_as_expected(library, pool_class):
+    if is_shadow and not _serves_as_expected(library, pool_class):
         return False
     if not callable(getattr(connection_class, "getresponse", None)):
         return False
@@ -66,14 +67,12 @@ def patch_urllib3(library: ModuleType, interception: Interception) -> bool:
     return True
 
 
-def _sends_one_request(make_request: object) -> bool:
+def _sends_one_request(make_request: object, is_shadow: bool) -> bool:
     if not callable(make_request):
         return False
     parameters = tuple(inspect.signature(make_request).parameters)
-    return parameters[:4] == LEADING_REQUEST_PARAMETERS and set(parameters) >= {
-        *RECORDED_REQUEST_PARAMETERS,
-        *SERVING_PARAMETERS,
-    }
+    needed = {*RECORDED_REQUEST_PARAMETERS, *(SERVING_PARAMETERS if is_shadow else ())}
+    return parameters[:4] == LEADING_REQUEST_PARAMETERS and set(parameters) >= needed
 
 
 def _serves_as_expected(library: ModuleType, pool_class: object) -> bool:
@@ -257,7 +256,7 @@ def _wrap_make_request(
     send_request = library.HTTPConnectionPool._make_request
     response_class = library.HTTPResponse
     skipped_header_value = library.util.SKIP_HEADER
-    ssl_error: type[BaseException] = library.connectionpool.BaseSSLError
+    ssl_error: Any = _find_ssl_error(library)
     parameters = _Parameters(list(inspect.signature(send_request).parameters.values())[4:])
 
     @functools.wraps(send_request)
@@ -403,10 +402,7 @@ def _begin_call(
             has_streamed_body=in_memory_body is None,
         )
     except Exception:
-        if interception.is_shadow:
-            return interception.fake_undescribed_call()
-        interception.report_failure("read an outbound request")
-        return None
+        return interception.begin_unreadable()
     return interception.begin(call)
 
 

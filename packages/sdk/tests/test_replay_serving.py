@@ -251,17 +251,6 @@ def test_a_later_init_reports_shadow_mode(fake_store: Any, recorded_events: Take
     assert completed.stderr == ""
 
 
-def test_the_replayed_run_names_its_source(fake_store: Any, recorded_events: TakeEvents) -> None:
-    run_id = store_a_recorded_run(fake_store, recorded_events)
-
-    completed = run_shadow_script(fake_store, run_id, "echo_ticket('T-1')")
-    run_start, _ = fake_store.take_events()
-
-    assert completed.returncode == 0
-    assert run_start["trace_id"] != run_id
-    assert (run_start["mode"], run_start["replay"]) == ("shadow", {"source_run": run_id})
-
-
 def test_a_long_recording_loads_in_pages_and_skips_unknown_events(
     fake_store: Any, recorded_events: TakeEvents
 ) -> None:
@@ -275,16 +264,6 @@ def test_a_long_recording_loads_in_pages_and_skips_unknown_events(
     )
 
     assert completed.stdout == "['look_up_order', 'note_refund']\n"
-
-
-def test_an_unknown_run_refuses_to_start(fake_store: Any) -> None:
-    completed = run_shadow_script(fake_store, "run-nobody-recorded", "print('started')")
-
-    assert completed.returncode != 0
-    assert completed.stdout == ""
-    assert "ReplayRefusal" in completed.stderr
-    assert "run-nobody-recorded" in completed.stderr
-    assert fake_store.url in completed.stderr
 
 
 @pytest.mark.parametrize(
@@ -1015,7 +994,11 @@ def test_an_unreadable_request_is_faked_and_flagged(
     call_end = next(event for event in events if event["type"] == "end" and "answered" in event)
 
     assert completed.returncode == 0
-    assert "so it was faked" in completed.stderr
+    assert (
+        "irimi failed to describe an outbound call in a replay, so it was faked; "
+        "the replay carries on, faking any call irimi could not decide, "
+        "and its recording may be incomplete"
+    ) in completed.stderr
     assert json.loads(completed.stdout) == [200, "{}"]
     assert len(upstream.requests) == requests_before
     assert call_start["span_id"] == call_end["span_id"]

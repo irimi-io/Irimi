@@ -33,6 +33,13 @@ def refusal_naming(names: str) -> str:
     )
 
 
+def refusal_of_unpatchable(library: str) -> str:
+    return (
+        f"irimi cannot intercept this version of {library} in a replay; upgrade it, "
+        "or allow it with dangerously_allow_unpatched if the app does not use it"
+    )
+
+
 def record_app(
     store_url: str,
     directory: Path,
@@ -141,4 +148,33 @@ def test_allowing_one_client_does_not_allow_another(
 
     assert replayed.returncode == 1
     assert replayed.stderr.splitlines() == [refusal_naming("redis")]
+    assert not (tmp_path / "handled").exists()
+
+
+@pytest.mark.parametrize(
+    ("drivers", "refusal"),
+    [
+        ((), [refusal_of_unpatchable("httpx")]),
+        (("psycopg",), [refusal_naming("psycopg"), refusal_of_unpatchable("httpx")]),
+    ],
+    ids=["alone", "with a database driver"],
+)
+def test_a_library_irimi_cannot_patch_stops_the_replay_with_its_own_sentence(
+    local_store_url: str,
+    run_irimi: Any,
+    tmp_path: Path,
+    drivers: tuple[str, ...],
+    refusal: list[str],
+) -> None:
+    (tmp_path / "httpx.py").write_text("")
+    record_app(local_store_url, tmp_path, drivers)
+    run_id = newest_run_id(local_store_url, run_irimi)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+
+    assert replayed.returncode == 1
+    assert replayed.stderr.splitlines() == [
+        "irimi could not patch httpx, so calls made through it are not recorded",
+        *refusal,
+    ]
     assert not (tmp_path / "handled").exists()

@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 from irimi._labeled_calls import CallLabel
 from irimi._rebuilding import RebuildError, rebuild
 from irimi._recorded_calls import CallRole, RecordedOutput, classify_call, key_call
-from irimi._replay_decisions import WRITE_ROLES, CandidateCall, Decides, Decision
+from irimi._replay_decisions import (
+    WRITE_ROLES,
+    CandidateCall,
+    Decides,
+    Decision,
+    choose_undescribed_decision,
+)
 from irimi._wire import JsonValue, field_names
 
 
@@ -29,15 +35,26 @@ def answer_function_call(
     return _serve(decision, label)
 
 
-def answer_undescribed_call(label: CallLabel) -> FunctionAnswer:
+def answer_undescribed_call(
+    decider: Decides, label: CallLabel, report_failure: Callable[[str], None]
+) -> FunctionAnswer:
+    role = _choose_undescribed_role(label)
+    try:
+        decision = decider.decide_undescribed_call(role)
+    except Exception:
+        report_failure("decide an undescribed call in a replay")
+        decision = choose_undescribed_decision(role)
+    return FunctionAnswer(decision, answer_without_the_recording(label))
+
+
+def _choose_undescribed_role(label: CallLabel) -> CallRole:
     if label.is_write:
-        decision = Decision(
-            "write_function", "faked", None, None, False, (field_names.UNDESCRIBED_CALL,)
-        )
-        return FunctionAnswer(decision, ServedValue(_choose_fake(label)))
-    role: CallRole = "read_function" if label.is_read else "plain"
-    decision = Decision(role, "live", None, None, False, (field_names.UNDESCRIBED_CALL,))
-    return FunctionAnswer(decision, None)
+        return "write_function"
+    return "read_function" if label.is_read else "plain"
+
+
+def answer_without_the_recording(label: CallLabel) -> ServedValue | None:
+    return ServedValue(_choose_fake(label)) if label.is_write else None
 
 
 def _serve(decision: Decision, label: CallLabel) -> FunctionAnswer:

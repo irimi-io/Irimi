@@ -11,6 +11,7 @@ from irimi._function_answers import (
     ServedValue,
     answer_function_call,
     answer_undescribed_call,
+    answer_without_the_recording,
 )
 from irimi._labeled_calls import CallLabel, describe_output, describe_raised, describe_start
 from irimi._recording import ActiveCall, Payload
@@ -68,9 +69,10 @@ def function(
 
     `write=True` marks a side effect irimi cannot see, such as a database write: in a replay
     the function is not executed. `fake` is the value it returns in a replay when the recording
-    has no such call, and is `None` when not given. `read=True` marks a read whose recorded
-    value is served in a replay.
-    `write` with `read`, or `fake` without `write`, raises `TypeError`.
+    has no such call, and is `None` when not given. In a process the replay's workflow starts,
+    such as a `multiprocessing` worker, the function is not executed either and always returns
+    `fake`. `read=True` marks a read whose recorded value is served in a replay. `write` with
+    `read`, or `fake` without `write`, raises `TypeError`.
     """
     if write and read:
         raise TypeError("irimi.function: write=True and read=True cannot be combined")
@@ -144,11 +146,18 @@ def _begin_call(
 ) -> OpenLabeledCall:
     recording = SDK.recording
     if recording is None:
-        return OpenLabeledCall(None)
+        return _begin_unrecorded_call(label)
     started = _record_start(recording, label, arguments, keyword_arguments)
     if recording.replay is None:
         return OpenLabeledCall(started.call if started is not None else None)
     return _begin_replayed_call(recording.replay, label, started)
+
+
+def _begin_unrecorded_call(label: CallLabel) -> OpenLabeledCall:
+    if not SDK.is_replay_worker():
+        return OpenLabeledCall(None)
+    SDK.warn_once_of_replay_worker()
+    return OpenLabeledCall(None, served=answer_without_the_recording(label))
 
 
 def _record_start(
@@ -176,7 +185,9 @@ def _begin_replayed_call(
     replay: Replay, label: CallLabel, started: StartedCall | None
 ) -> OpenLabeledCall:
     if started is None:
-        return _open_answered(None, answer_undescribed_call(label))
+        return _open_answered(
+            None, answer_undescribed_call(replay.decider, label, SDK.report_failure)
+        )
     if started.is_root and label.kind == "workflow":
         replay.started_runs.append(started.call.run.trace_id)
         replay.running_workflow = started.call
@@ -185,7 +196,7 @@ def _begin_replayed_call(
         answer = answer_function_call(replay.decider, label, started.fields)
     except Exception:
         SDK.report_failure("decide a call in a replay")
-        answer = answer_undescribed_call(label)
+        answer = answer_undescribed_call(replay.decider, label, SDK.report_failure)
     return _open_answered(started.call, answer)
 
 

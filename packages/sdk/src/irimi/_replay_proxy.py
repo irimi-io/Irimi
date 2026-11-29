@@ -26,7 +26,7 @@ from irimi._outbound_calls import (
     OutboundResponse,
     find_address,
 )
-from irimi._recording_loader import ReplayRefusal
+from irimi._replay_refusals import ReplayRefusal
 from irimi._sdk import Replay
 from irimi._wire import field_names
 

@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from irimi._interception import Interception, OpenCall
 from irimi._recorded_calls import RecordedResponse
-from irimi._response_recording import end_without_response
+from irimi._response_recording import serve_built_response
 from irimi._status_reasons import find_reason
 
 DEFERRED_PROXY_ATTRIBUTE = "_irimi_deferred_proxy_preparation"
@@ -61,7 +61,7 @@ def serve_response(
     served: RecordedResponse,
     options: ResponseOptions,
 ) -> Any:
-    try:
+    def build_response() -> Any:
         response = library.HTTPResponse(
             body=io.BytesIO(served.body),
             headers=served.headers,
@@ -74,10 +74,8 @@ def serve_response(
             request_method=options.method,
             request_url=options.url,
         )
-    except BaseException as error:
-        end_without_response(interception, open_call, error)
-        raise
-    if options.response_connection is not None:
-        options.pool._put_conn(options.response_connection)
-    interception.end_served(open_call)
-    return response
+        if options.response_connection is not None:
+            options.pool._put_conn(options.response_connection)
+        return response
+
+    return serve_built_response(interception, open_call, build_response)

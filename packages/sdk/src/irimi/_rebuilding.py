@@ -41,19 +41,19 @@ def _rebuild_object(marker: dict[str, JsonValue]) -> object:
     if not isinstance(type_name, str) or not isinstance(fields, dict):
         raise RebuildError(f"malformed object marker {marker!r}")
     object_type = _import_type(type_name)
+    model_validate = getattr(object_type, "model_validate", None)
+    if not callable(model_validate) and not dataclasses.is_dataclass(object_type):
+        raise RebuildError(f"{type_name} is neither a dataclass nor a Pydantic model")
     rebuilt_fields = _rebuild_items(fields)
     try:
-        return _construct(object_type, rebuilt_fields)
+        if callable(model_validate):
+            return model_validate(rebuilt_fields)
+        return _construct_dataclass(object_type, rebuilt_fields)
     except Exception as error:
         raise RebuildError(f"cannot rebuild {type_name}: {error}") from error
 
 
-def _construct(object_type: type, fields: dict[str, object]) -> object:
-    model_validate = getattr(object_type, "model_validate", None)
-    if callable(model_validate):
-        return model_validate(fields)
-    if not dataclasses.is_dataclass(object_type):
-        return object_type(**fields)
+def _construct_dataclass(object_type: type, fields: dict[str, object]) -> object:
     init_names = {field.name for field in dataclasses.fields(object_type) if field.init}
     rebuilt = object_type(**{name: item for name, item in fields.items() if name in init_names})
     for name, item in fields.items():

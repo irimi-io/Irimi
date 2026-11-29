@@ -8,7 +8,7 @@ from typing import Any
 
 from irimi._interception import Interception, OpenCall
 from irimi._recorded_calls import RecordedResponse
-from irimi._response_recording import end_without_response
+from irimi._response_recording import serve_built_response
 from irimi._status_reasons import find_reason
 
 LARGEST_PARSER_BUFFER_LIMIT = 2**31 - 1
@@ -133,13 +133,9 @@ def serve_response(
     served: RecordedResponse,
     served_request: ServedRequest,
 ) -> Any:
-    try:
-        response = _build_response(parts, served, served_request)
-    except BaseException as error:
-        end_without_response(interception, open_call, error)
-        raise
-    interception.end_served(open_call)
-    return response
+    return serve_built_response(
+        interception, open_call, lambda: _build_response(parts, served, served_request)
+    )
 
 
 def _build_response(

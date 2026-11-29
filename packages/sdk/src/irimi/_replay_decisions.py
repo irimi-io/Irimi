@@ -33,11 +33,15 @@ class Decision:
 
 class Decides(Protocol):
     def decide(self, call: CandidateCall) -> Decision: ...
+    def decide_undescribed_call(self, role: CallRole) -> Decision: ...
 
 
-FAKED_UNDESCRIBED_CALL = Decision(
-    "http_write", "faked", None, None, False, (field_names.UNDESCRIBED_CALL,)
-)
+def choose_undescribed_decision(role: CallRole) -> Decision:
+    answer: Answer = "faked" if role in WRITE_ROLES else "live"
+    return Decision(role, answer, None, None, False, (field_names.UNDESCRIBED_CALL,))
+
+
+FAKED_UNDESCRIBED_CALL = choose_undescribed_decision("http_write")
 
 
 class ReplayDecider:
@@ -51,7 +55,12 @@ class ReplayDecider:
             decision = self._choose(call)
             if decision.matched is not None:
                 self._claimed.add(decision.matched.span_id)
+            if decision.matched is not None and decision.answer == "recorded":
+                self._claimed.update(decision.matched.descendant_span_ids)
             return decision
+
+    def decide_undescribed_call(self, role: CallRole) -> Decision:
+        return choose_undescribed_decision(role)
 
     def _choose(self, call: CandidateCall) -> Decision:
         if call.role == "plain":

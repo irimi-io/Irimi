@@ -10,15 +10,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from irimi._rebuilding import RebuildError, rebuild
-from irimi._recording_loader import ReplayRefusal
 from irimi._replay_proxy import LiveCalls, catch_escaping_calls
+from irimi._replay_refusals import ReplayRefusal
 from irimi._sdk import SDK, STORE_URL_VARIABLE, flush
 from irimi._unpatched_clients import refuse_unallowed_clients
 from irimi._wire import JsonValue, StartEvent, field_names
 
 SCRIPT_MODULE = "__main__"
-LOST_RECORDING = (
-    "the replay ran, but part of its recording was lost; irimi's warnings above say what"
+IRIMI_FAILED = (
+    "the replay ran, but irimi hit a failure, so a call may have been faked "
+    "or part of the recording lost; irimi's warnings above say what"
 )
 
 
@@ -46,14 +47,14 @@ def main(environment_variables: Mapping[str, str], working_directory: Path) -> i
         _call_workflow(workflow_call)
     except ReplayRefusal as refusal:
         if not flush():
-            print(LOST_RECORDING, file=sys.stderr)
+            print(IRIMI_FAILED, file=sys.stderr)
         return _fail(str(refusal))
     except BaseException:
         if not flush():
-            return _fail(LOST_RECORDING)
+            return _fail(IRIMI_FAILED)
         raise
     if not flush():
-        return _fail(LOST_RECORDING)
+        return _fail(IRIMI_FAILED)
     runs_started_by_the_call = replay.started_runs[runs_started_before_the_call:]
     if not runs_started_by_the_call:
         return _fail(
