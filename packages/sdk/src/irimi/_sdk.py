@@ -23,6 +23,7 @@ from irimi._replay_decisions import Decides, ReplayDecider
 
 logger = logging.getLogger("irimi")
 
+STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
 
 
@@ -72,6 +73,7 @@ class Sdk:
         self._first_arguments: InitArguments | None = None
         self._first_result = NORMAL_RUN
         self._workflow_import_paths: dict[str, str] = {}
+        self._registered_workflows: set[str] = set()
         self._drops = DropTally()
 
     def init(
@@ -100,7 +102,7 @@ class Sdk:
             if self._is_replaying or self._first_arguments is not None:
                 raise ReplayRefusal("irimi was initialised before the replay started.")
             destination = Destination(
-                store_url=_require(environment_variables, "IRIMI_STORE_URL"),
+                store_url=_require(environment_variables, STORE_URL_VARIABLE),
                 api_key=environment_variables.get("IRIMI_API_KEY"),
             )
             source_run = _require(environment_variables, REPLAY_RUN_VARIABLE)
@@ -124,11 +126,16 @@ class Sdk:
 
     def register_workflow(self, name: str, import_path: str) -> None:
         with self._lock:
+            self._registered_workflows.add(import_path)
             registered_path = self._workflow_import_paths.setdefault(name, import_path)
         if registered_path != import_path:
             logger.warning(
                 "two irimi workflows are named %r: %s and %s", name, registered_path, import_path
             )
+
+    def is_registered_workflow(self, import_path: str) -> bool:
+        with self._lock:
+            return import_path in self._registered_workflows
 
     def report_failure(self, action: str) -> None:
         self._drops.record(1, f"irimi failed to {action}; the app is unaffected", True)
@@ -139,9 +146,11 @@ class Sdk:
         environment_variables: Mapping[str, str],
         working_directory: Path,
     ) -> InitResult:
-        store_url = arguments.store_url or environment_variables.get("IRIMI_STORE_URL")
+        store_url = arguments.store_url or environment_variables.get(STORE_URL_VARIABLE)
         if not store_url:
-            logger.warning("irimi has no store URL, so nothing is recorded; set IRIMI_STORE_URL")
+            logger.warning(
+                "irimi has no store URL, so nothing is recorded; set %s", STORE_URL_VARIABLE
+            )
             return NORMAL_RUN
         destination = Destination(
             store_url=store_url,

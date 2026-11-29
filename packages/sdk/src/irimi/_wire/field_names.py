@@ -5,6 +5,8 @@ from typing import Literal
 from irimi._wire.json_value import JsonValue
 
 INPUT = "input"
+ARGS = "args"
+KWARGS = "kwargs"
 OUTPUT = "output"
 STATUS = "status"
 ERROR = "error"
@@ -15,6 +17,7 @@ MODE = "mode"
 ENVIRONMENT = "environment"
 DEPLOYMENT = "deployment"
 STARTED_BY = "started_by"
+IMPORT_PATH = "import_path"
 EVENTS_PRODUCED = "events_produced"
 NEXT_CURSOR = "next_cursor"
 REQUEST = "request"

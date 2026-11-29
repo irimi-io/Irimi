@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
+from irimi._sdk import STORE_URL_VARIABLE
 from irimi_store.reader_documents import (
     RUN_PATH,
     RUNS_PATH,
@@ -18,11 +19,11 @@ from irimi_store.reader_documents import (
 from irimi_store.server import LocalStoreError, serve_local_store
 
 from irimi_cli.printing import print_run_list, print_run_tree
+from irimi_cli.replay_command import replay_run
 from irimi_cli.store_client import StoreError, read_from_store
 
 Answer = TypeVar("Answer")
 
-STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 DEFAULT_STORE_PORT = 7717
 DEFAULT_STORE_DATABASE = Path("irimi-store.db")
 USAGE_ERROR = 2
@@ -51,6 +52,8 @@ def _run_command(options: argparse.Namespace) -> int:
     if not store_url:
         print(f"no store address: pass --store-url or set {STORE_URL_VARIABLE}", file=sys.stderr)
         return USAGE_ERROR
+    if options.command == "replay":
+        return replay_run(store_url, options.run_id, os.environ)
     if options.run_id is None:
         return _list_runs(store_url, options.limit, options.cursor, options.json)
     return _show_run(store_url, options.run_id, options.json)
@@ -65,6 +68,11 @@ def _build_parser() -> argparse.ArgumentParser:
     runs.add_argument("--limit", help="how many runs to list")
     runs.add_argument("--cursor", help="the next page, as a list's last line names it")
     runs.add_argument("--store-url", help=f"the store's address, else {STORE_URL_VARIABLE}")
+    replay = commands.add_parser(
+        "replay", help="run a recorded run's workflow again, answered from its recording"
+    )
+    replay.add_argument("run_id", help="the run to replay")
+    replay.add_argument("--store-url", help=f"the store's address, else {STORE_URL_VARIABLE}")
     store = commands.add_parser("store", help="start a local store")
     store.add_argument("--port", type=int, default=DEFAULT_STORE_PORT)
     store.add_argument("--database", type=Path, default=DEFAULT_STORE_DATABASE)

@@ -86,7 +86,10 @@ def _describe_root(
     }
     fields: dict[str, JsonValue] = {
         field_names.MODE: "normal" if settings.replay_source_run is None else "shadow",
-        field_names.STARTED_BY: {"kind": "decorated_function", "import_path": label.import_path},
+        field_names.STARTED_BY: {
+            "kind": "decorated_function",
+            field_names.IMPORT_PATH: label.import_path,
+        },
         field_names.DEPLOYMENT: deployment,
     }
     if settings.replay_source_run is not None:

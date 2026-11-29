@@ -9,6 +9,24 @@ pip install irimi
 
 Early development: the rebuild is not released yet.
 
+## Replay a run
+
+A replay runs a recorded run's workflow as the code is now and records the result as a new run.
+Calls that match the recording are answered from it. Writes sent through the HTTP clients irimi
+intercepts (httpx, httpx2, requests, urllib3 and aiohttp) and calls to functions marked
+`@irimi.function(write=True)` are never performed; a read with no match is sent for real. The
+workflow must live in a module that can be imported. Run the replay from the app's directory, with
+`IRIMI_STORE_URL` set:
+
+```sh
+irimi replay <run id>
+irimi runs <new run id>
+```
+
+A replay does not yet guard against other writes. An unlabelled database write, or HTTP sent
+through a client irimi does not intercept, such as `urllib.request` or `http.client`, really
+happens.
+
 ## Development
 
 ```sh
