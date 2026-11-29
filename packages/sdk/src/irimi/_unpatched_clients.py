@@ -29,12 +29,13 @@ def refuse_unallowed_clients(
     replay: Replay, environment_variables: Mapping[str, str], loaded_modules: Iterable[str]
 ) -> None:
     replay.allowed_unpatched.update(_read_allowed_clients(environment_variables))
-    unallowed = find_unallowed_clients(
-        loaded_modules, replay.allowed_unpatched, replay.unpatched_libraries
-    )
-    if unallowed:
-        raise ReplayRefusal(_describe_refusal(unallowed))
-    sys.meta_path.insert(0, UnallowedClientImportTripwire(frozenset(replay.allowed_unpatched)))
+    loaded = tuple(loaded_modules)
+    allowed = replay.allowed_unpatched
+    drivers = find_unallowed_clients(loaded, allowed, KNOWN_UNPATCHED_CLIENTS)
+    libraries = find_unallowed_clients(loaded, allowed, replay.unpatched_libraries)
+    if drivers or libraries:
+        raise ReplayRefusal(_describe_refusal(drivers, libraries))
+    sys.meta_path.insert(0, UnallowedClientImportTripwire(frozenset(allowed)))
 
 
 class UnallowedClientImportTripwire(MetaPathFinder):
@@ -47,25 +48,37 @@ class UnallowedClientImportTripwire(MetaPathFinder):
         path: Sequence[str] | None,
         target: ModuleType | None = None,
     ) -> ModuleSpec | None:
-        unallowed = find_unallowed_clients((fullname,), self._allowed, ())
-        if unallowed:
-            raise ReplayRefusal(_describe_refusal(unallowed))
+        drivers = find_unallowed_clients((fullname,), self._allowed, KNOWN_UNPATCHED_CLIENTS)
+        if drivers:
+            raise ReplayRefusal(_describe_refusal(drivers, ()))
         return None
 
 
 def find_unallowed_clients(
-    loaded_modules: Iterable[str], allowed: Collection[str], unpatched_libraries: Iterable[str]
+    loaded_modules: Iterable[str], allowed: Collection[str], clients: Iterable[str]
 ) -> tuple[str, ...]:
     loaded = {module.partition(".")[0] for module in loaded_modules}
-    unpatched_clients = {*KNOWN_UNPATCHED_CLIENTS, *unpatched_libraries}
-    return tuple(sorted(name for name in unpatched_clients & loaded if name not in allowed))
+    return tuple(sorted(name for name in loaded.intersection(clients) if name not in allowed))
 
 
-def _describe_refusal(unallowed: Iterable[str]) -> str:
+def _describe_refusal(drivers: Sequence[str], libraries: Sequence[str]) -> str:
+    sentences = [_describe_unlabeled_drivers(drivers)] if drivers else []
+    sentences.extend(_describe_unpatchable_library(library) for library in libraries)
+    return "\n".join(sentences)
+
+
+def _describe_unlabeled_drivers(drivers: Sequence[str]) -> str:
     return (
-        f"this replay would not see writes made through {', '.join(unallowed)}; "
+        f"this replay would not see writes made through {', '.join(drivers)}; "
         "label them with @irimi.function(write=True), "
         "then allow the client with dangerously_allow_unpatched"
+    )
+
+
+def _describe_unpatchable_library(library: str) -> str:
+    return (
+        f"irimi cannot intercept this version of {library} in a replay; upgrade it, "
+        "or allow it with dangerously_allow_unpatched if the app does not use it"
     )
 
 
