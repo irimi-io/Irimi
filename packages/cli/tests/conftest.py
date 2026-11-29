@@ -3,15 +3,19 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+import urllib.request
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 IRIMI = Path(sys.executable).parent / "irimi"
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+Row = tuple[str, str | None, str, str, dict[str, Any], dict[str, Any] | None]
+FIRST_EVENT_TIME = 1_795_341_600_000_000_000
 
 
 @pytest.fixture(autouse=True)
@@ -96,3 +100,69 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> Iterator[Upstream]:
         server.shutdown()
         server.server_close()
         thread.join(timeout=10)
+
+
+def write_start_event(
+    trace: str, span: str, name: str, time: int, parent: str | None = None, **fields: Any
+) -> dict[str, Any]:
+    return {
+        "id": f"{trace}-{span}-start",
+        "type": "start",
+        "trace_id": trace,
+        "span_id": span,
+        "time_unix_nano": str(time),
+        "parent_span_id": parent,
+        "kind": "workflow",
+        "name": name,
+        "seq": 0,
+        **fields,
+    }
+
+
+def write_end_event(trace: str, span: str, time: int, **fields: Any) -> dict[str, Any]:
+    return {
+        "id": f"{trace}-{span}-end",
+        "type": "end",
+        "trace_id": trace,
+        "span_id": span,
+        "time_unix_nano": str(time),
+        **fields,
+    }
+
+
+def write_call_events(trace: str, rows: Sequence[Row]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for place, (span, parent, kind, name, start_fields, end_fields) in enumerate(rows):
+        time = FIRST_EVENT_TIME + place
+        start = write_start_event(trace, span, name, time, parent, kind=kind, seq=place)
+        events.append({**start, **start_fields})
+        if end_fields is not None:
+            events.append(write_end_event(trace, span, time, **end_fields))
+    return events
+
+
+def send_events(server_url: str, events: Sequence[dict[str, Any]]) -> None:
+    body = json.dumps({"events": list(events)}).encode()
+    request = urllib.request.Request(f"{server_url}/v1/events", data=body, method="POST")
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        assert answer.status == 200
+
+
+@pytest.fixture
+def start_event() -> Callable[..., dict[str, Any]]:
+    return write_start_event
+
+
+@pytest.fixture
+def end_event() -> Callable[..., dict[str, Any]]:
+    return write_end_event
+
+
+@pytest.fixture
+def record_calls() -> Callable[[str, Sequence[Row]], list[dict[str, Any]]]:
+    return write_call_events
+
+
+@pytest.fixture
+def post_events() -> Callable[[str, Sequence[dict[str, Any]]], None]:
+    return send_events
