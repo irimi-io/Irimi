@@ -1,6 +1,9 @@
+import json
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
+from irimi_server.diff_documents import MARKS, CallReference, Diff, Pairing
+from irimi_server.json_diff import Change
 from irimi_server.pages import Page
 from irimi_server.reader_documents import Node, RunSummary, RunTree
 
@@ -9,6 +12,8 @@ COLUMN_GAP = "  "
 INDENT = "  "
 NANOSECONDS_IN_A_SECOND = 1_000_000_000
 NANOSECONDS_IN_A_MILLISECOND = 1_000_000
+LONGEST_PRINTED_VALUE = 40
+VERDICT_WORDS = {True: "same", False: "changed", None: "unknown"}
 
 
 def print_run_list(page: Page[RunSummary]) -> str:
@@ -29,6 +34,72 @@ def print_run_tree(run: RunTree) -> str:
     for node in run.detached:
         lines.extend(_print_subtree(node, depth=1))
     return "\n".join(lines)
+
+
+def print_diff(diff: Diff) -> str:
+    verdict = diff.verdict
+    counts = ", ".join(f"{verdict.counts[mark]} {mark}" for mark in MARKS if mark in verdict.counts)
+    lines = [
+        _join_columns("diff", diff.base.run_id, diff.candidate.run_id),
+        _join_columns("input", VERDICT_WORDS[verdict.is_same_input]),
+        _join_columns("output", VERDICT_WORDS[verdict.is_same_output]),
+        _join_columns("writes", VERDICT_WORDS[verdict.is_same_writes]),
+        _join_columns("calls", counts),
+        "",
+        *_print_pairings(diff.pairings),
+    ]
+    return "\n".join(lines)
+
+
+def _print_pairings(pairings: tuple[Pairing, ...]) -> Iterator[str]:
+    base_depths: dict[str, int] = {}
+    candidate_depths: dict[str, int] = {}
+    for pairing in pairings:
+        depth = _find_depth(pairing, base_depths, candidate_depths)
+        _remember_depth(pairing.base, depth, base_depths)
+        _remember_depth(pairing.candidate, depth, candidate_depths)
+        yield from _print_pairing(pairing, depth)
+
+
+def _find_depth(
+    pairing: Pairing, base_depths: dict[str, int], candidate_depths: dict[str, int]
+) -> int:
+    call, depths = (
+        (pairing.candidate, candidate_depths)
+        if pairing.candidate is not None
+        else (pairing.base, base_depths)
+    )
+    if call is None or call.parent_span_id not in depths:
+        return 0
+    return depths[call.parent_span_id] + 1
+
+
+def _remember_depth(call: CallReference | None, depth: int, depths: dict[str, int]) -> None:
+    if call is not None:
+        depths[call.span_id] = depth
+
+
+def _print_pairing(pairing: Pairing, depth: int) -> Iterator[str]:
+    call = pairing.candidate if pairing.candidate is not None else pairing.base
+    kind, name = (None, None) if call is None else (call.kind, call.name)
+    yield INDENT * depth + _join_columns(f"{_print_value(kind)} {_print_value(name)}", pairing.mark)
+    for change in pairing.changes:
+        yield INDENT * (depth + 1) + _print_change(change)
+
+
+def _print_change(change: Change) -> str:
+    path = change.candidate_path if change.candidate_path is not None else change.base_path
+    printed_path = ".".join(str(step) for step in path or ())
+    return _join_columns(printed_path, _print_change_values(change))
+
+
+def _print_change_values(change: Change) -> str:
+    if change.kind != "replaced":
+        return change.kind
+    base, candidate = json.dumps(change.base), json.dumps(change.candidate)
+    if max(len(base), len(candidate)) > LONGEST_PRINTED_VALUE:
+        return "changed"
+    return f"{base} -> {candidate}"
 
 
 def _print_run_summary(summary: RunSummary) -> str:

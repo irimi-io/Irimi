@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from irimi._sdk import SERVER_URL_VARIABLE
+from irimi_server.diff_documents import BASE, CANDIDATE, DIFFS_PATH, parse_diff
 from irimi_server.local_server import LocalServerError, serve_local_server
 from irimi_server.reader_documents import (
     RUN_PATH,
@@ -18,9 +19,9 @@ from irimi_server.reader_documents import (
     parse_run_page,
 )
 
-from irimi_cli.printing import print_run_list, print_run_tree
+from irimi_cli.printing import print_diff, print_run_list, print_run_tree
 from irimi_cli.replay_command import replay_run
-from irimi_cli.server_client import ServerError, read_from_server
+from irimi_cli.server_client import ServerError, ask_server, read_from_server
 
 Answer = TypeVar("Answer")
 
@@ -54,6 +55,8 @@ def _run_command(options: argparse.Namespace) -> int:
         return USAGE_ERROR
     if options.command == "replay":
         return replay_run(server_url, options.run_id, options.allowed_unpatched, os.environ)
+    if options.command == "diff":
+        return _show_diff(server_url, options.base_run_id, options.candidate_run_id, options.json)
     if options.run_id is None:
         return _list_runs(server_url, options.limit, options.cursor, options.json)
     return _show_run(server_url, options.run_id, options.json)
@@ -81,6 +84,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run even with this client loaded, which irimi cannot intercept; repeatable",
     )
     replay.add_argument("--server-url", help=f"the server's address, else {SERVER_URL_VARIABLE}")
+    diff = commands.add_parser("diff", help="compare two runs call by call")
+    diff.add_argument("base_run_id", metavar="base", help="the run to compare against")
+    diff.add_argument("candidate_run_id", metavar="candidate", help="the run to compare")
+    diff.add_argument("--json", action="store_true", help="print the server's own document")
+    diff.add_argument("--server-url", help=f"the server's address, else {SERVER_URL_VARIABLE}")
     server = commands.add_parser("server", help="start a local server")
     server.add_argument("--port", type=int, default=DEFAULT_SERVER_PORT)
     server.add_argument("--database", type=Path, default=DEFAULT_STORE_DATABASE)
@@ -109,6 +117,14 @@ def _show_run(server_url: str, run_id: str, as_json: bool) -> int:
     if as_json:
         return _write_document(document)
     return _write_text(_print_answer(server_url, document, parse_run, print_run_tree))
+
+
+def _show_diff(server_url: str, base_run_id: str, candidate_run_id: str, as_json: bool) -> int:
+    question = {BASE: base_run_id, CANDIDATE: candidate_run_id}
+    document = ask_server(server_url, DIFFS_PATH, question)
+    if as_json:
+        return _write_document(document)
+    return _write_text(_print_answer(server_url, document, parse_diff, print_diff))
 
 
 def _print_answer(

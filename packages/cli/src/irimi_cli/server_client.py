@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from irimi_server.reader_documents import REFUSAL_REASON
 
 SECONDS_TO_WAIT_FOR_THE_SERVER = 30.0
+JSON_BODY_HEADERS = {"content-type": "application/json"}
 
 
 class ServerError(Exception):
@@ -18,8 +19,18 @@ def read_from_server(server_url: str, path: str, query: Mapping[str, str]) -> by
     address = server_url.rstrip("/") + path
     if query:
         address += "?" + urllib.parse.urlencode(query)
+    return _send(server_url, address, None)
+
+
+def ask_server(server_url: str, path: str, question: Mapping[str, str]) -> bytes:
+    return _send(server_url, server_url.rstrip("/") + path, json.dumps(question).encode())
+
+
+def _send(server_url: str, address: str, body_to_send: bytes | None) -> bytes:
     try:
-        with urllib.request.urlopen(address, timeout=SECONDS_TO_WAIT_FOR_THE_SERVER) as answer:
+        headers = {} if body_to_send is None else JSON_BODY_HEADERS
+        request = urllib.request.Request(address, data=body_to_send, headers=headers)
+        with urllib.request.urlopen(request, timeout=SECONDS_TO_WAIT_FOR_THE_SERVER) as answer:
             body: bytes = answer.read()
     except urllib.error.HTTPError as error:
         raise ServerError(_read_refusal(error, server_url)) from error
