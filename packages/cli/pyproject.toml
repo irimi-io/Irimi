@@ -1,13 +1,13 @@
 [project]
 name = "irimi"
-version = "0.2.0.dev0"
+version = "0.2.0.dev1"
 description = "Shadow runs for AI agents: replay a production run with one change, writes faked, and see the difference."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "irimi-sdk==0.2.0.dev0",
-    "irimi-server==0.2.0.dev0",
+    "irimi-sdk==0.2.0.dev1",
+    "irimi-server==0.2.0.dev1",
 ]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
