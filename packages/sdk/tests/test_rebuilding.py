@@ -7,6 +7,8 @@ from irimi._serialisation import serialise
 from irimi._wire import JsonValue, mark_redacted, mark_unserialisable
 from pydantic import BaseModel
 
+MODULE = __name__
+
 
 @dataclass
 class Ticket:
@@ -28,6 +30,11 @@ class Counted:
 class Customer(BaseModel):
     name: str
     tickets: list[Ticket]
+
+
+class Plain:
+    def __init__(self, **fields: object) -> None:
+        self.fields = fields
 
 
 @dataclass
@@ -70,14 +77,24 @@ def test_fields_that_are_not_constructor_arguments_are_restored() -> None:
             {"$irimi": "object", "type": "no_such_module.NoSuchType", "fields": {}},
             "NoSuchType",
         ),
-        ({"$irimi": "object", "type": "test_rebuilding.NoSuchType", "fields": {}}, "NoSuchType"),
         (
-            {"$irimi": "object", "type": "test_rebuilding.Strict", "fields": {"amount": -1}},
-            "Strict",
+            {"$irimi": "object", "type": f"{MODULE}.NoSuchType", "fields": {}},
+            "NoSuchType does not exist",
         ),
-        ({"$irimi": "object", "type": "test_rebuilding.Strict", "fields": {"wrong": 1}}, "Strict"),
+        (
+            {"$irimi": "object", "type": f"{MODULE}.Strict", "fields": {"amount": -1}},
+            "Strict: negative",
+        ),
+        (
+            {"$irimi": "object", "type": f"{MODULE}.Strict", "fields": {"wrong": 1}},
+            "rebuild .*Strict",
+        ),
         ({"$irimi": "object", "type": "json.loads", "fields": {}}, "json.loads"),
-        ({"$irimi": "object", "type": "test_rebuilding.f.<locals>.Local", "fields": {}}, "Local"),
+        ({"$irimi": "object", "type": f"{MODULE}.Plain", "fields": {"a": 1}}, "Plain is neither"),
+        (
+            {"$irimi": "object", "type": f"{MODULE}.f.<locals>.Local", "fields": {}},
+            "Local does not",
+        ),
         ({"$irimi": "object", "type": "test_rebuilding..Strict", "fields": {}}, "Strict"),
         (mark_unserialisable("app.Thing"), "app.Thing"),
         (mark_redacted("secret"), "redacted"),

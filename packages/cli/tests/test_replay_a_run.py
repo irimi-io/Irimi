@@ -75,6 +75,50 @@ def handle_ticket(ticket):
     found = search_charges(ticket["id"])
     return httpx2.get(UPSTREAM + "/v1/charges/" + found["id"]).json()["amount"]
 """
+UNREADABLE_REQUEST_APP = """
+import os
+import httpx2
+import irimi
+
+irimi.init()
+
+class UnreadableStream(httpx2.ByteStream):
+    def __iter__(self):
+        raise OSError("unreadable")
+
+@irimi.workflow
+def handle_ticket(ticket):
+    request = httpx2.Request(
+        "POST", os.environ["UPSTREAM_URL"] + "/v1/refunds", stream=UnreadableStream(b"")
+    )
+    try:
+        with httpx2.Client() as client:
+            return client.send(request).text
+    except Exception:
+        return "unsent"
+"""
+ASYNC_APP = """
+import os
+import httpx2
+import irimi
+
+irimi.init()
+UPSTREAM = os.environ["UPSTREAM_URL"]
+
+@irimi.function(write=True)
+async def record_refund(ticket_id):
+    with open("refunds.txt", "a") as refunds:
+        refunds.write(ticket_id + "\\n")
+    return {"row_id": 9917}
+
+@irimi.workflow
+async def handle_ticket(ticket):
+    async with httpx2.AsyncClient() as client:
+        charge = (await client.get(UPSTREAM + "/v1/charges/ch_123")).json()
+        await client.post(UPSTREAM + "/v1/refunds", json={"charge": charge["id"]})
+    saved = await record_refund(ticket["id"])
+    return saved["row_id"]
+"""
 HANDLE_A_TICKET = "handle_ticket({'id': 'T-1042'})"
 NOTHING_LISTENS_HERE = "http://127.0.0.1:1"
 
@@ -299,3 +343,50 @@ def test_an_unchanged_replay_of_a_read_that_wraps_a_post_is_not_flagged(
         ("search_charges", "recorded", []),
         ("GET 127.0.0.1/v1/charges/re_1", "recorded", []),
     ]
+
+
+def test_a_call_faked_because_irimi_failed_exits_one_and_says_so(
+    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "ticket_app.py").write_text(UNREADABLE_REQUEST_APP)
+    record(local_store_url, tmp_path, f"import ticket_app; ticket_app.{HANDLE_A_TICKET}")
+    run_id = newest_run_id(local_store_url, run_irimi)
+    requests_when_recorded = len(upstream.requests)
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+    replay_id = newest_run_id(local_store_url, run_irimi)
+    root_call, _ = read_root_and_calls(local_store_url, run_irimi, replay_id)
+
+    assert replayed.returncode == 1
+    assert len(upstream.requests) == requests_when_recorded
+    assert root_call["output"] == "{}"
+    assert replayed.stderr.splitlines()[-1] == (
+        "the replay ran, but irimi hit a failure, so a call may have been faked "
+        "or part of the recording lost; irimi's warnings above say what"
+    )
+
+
+def test_an_async_workflow_is_replayed_without_sending_its_writes(
+    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "ticket_app.py").write_text(ASYNC_APP)
+    record(
+        local_store_url,
+        tmp_path,
+        f"import asyncio, ticket_app; asyncio.run(ticket_app.{HANDLE_A_TICKET})",
+    )
+    run_id = newest_run_id(local_store_url, run_irimi)
+    requests_when_recorded = len(upstream.requests)
+    refunds_when_recorded = (tmp_path / "refunds.txt").read_text()
+
+    replayed = run_irimi(local_store_url, "replay", run_id, cwd=tmp_path)
+    replay_id = newest_run_id(local_store_url, run_irimi)
+    root_call, calls = read_root_and_calls(local_store_url, run_irimi, replay_id)
+
+    assert (replayed.returncode, replayed.stderr) == (0, "")
+    assert requests_when_recorded == 2
+    assert len(upstream.requests) == requests_when_recorded
+    assert refunds_when_recorded == "T-1042\n"
+    assert (tmp_path / "refunds.txt").read_text() == refunds_when_recorded
+    assert root_call["output"] == 9917
+    assert [call["answered"] for call in calls] == ["recorded", "recorded", "recorded"]

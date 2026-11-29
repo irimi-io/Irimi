@@ -4,7 +4,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -26,6 +26,13 @@ logger = logging.getLogger("irimi")
 
 STORE_URL_VARIABLE = "IRIMI_STORE_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
+IGNORED_CLIENT_NAME_WARNING = (
+    "irimi.init ignored a dangerously_allow_unpatched value that is not a client name"
+)
+REPLAY_FAILURE_CONSEQUENCE = (
+    "the replay carries on, faking any call irimi could not decide, "
+    "and its recording may be incomplete"
+)
 REPLAY_WORKER_WARNING = (
     "irimi is inside a worker process of a replay: labeled writes here are faked, "
     "and nothing here is recorded"
@@ -166,7 +173,8 @@ class Sdk:
             return import_path in self._registered_workflows
 
     def report_failure(self, action: str) -> None:
-        self._drops.record(1, f"irimi failed to {action}; the app is unaffected", True)
+        consequence = REPLAY_FAILURE_CONSEQUENCE if self._is_replaying else "the app is unaffected"
+        self._drops.record(1, f"irimi failed to {action}; {consequence}", True)
 
     def _init_once(
         self,
@@ -277,8 +285,17 @@ def init(
         return NORMAL_RUN
 
 
-def _read_client_names(names: Sequence[str]) -> tuple[str, ...]:
-    return (names,) if isinstance(names, str) else tuple(names)
+def _read_client_names(names: object) -> tuple[str, ...]:
+    if isinstance(names, str):
+        return (names,)
+    try:
+        listed = tuple(names) if isinstance(names, Iterable) else (names,)
+    except Exception:
+        listed = (names,)
+    client_names = tuple(name for name in listed if isinstance(name, str))
+    if len(client_names) < len(listed):
+        logger.warning(IGNORED_CLIENT_NAME_WARNING)
+    return client_names
 
 
 def flush(timeout: float | None = None) -> bool:

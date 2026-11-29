@@ -16,18 +16,21 @@ TRANSPORT_METHODS = (
     "HTTPTransport.handle_request",
     "AsyncHTTPTransport.handle_async_request",
 )
-PATCH_TARGETS = (
+RECORDING_TARGETS = (
     *TRANSPORT_METHODS,
     "SyncByteStream",
     "AsyncByteStream",
     "ByteStream",
-    "Response",
     "RequestNotRead",
 )
+SERVING_TARGETS = ("Response",)
 
 
 def patch_httpx(library: ModuleType, interception: Interception) -> bool:
-    if not all(_find_attribute(library, path) is not None for path in PATCH_TARGETS):
+    targets = (
+        (*RECORDING_TARGETS, *SERVING_TARGETS) if interception.is_shadow else RECORDING_TARGETS
+    )
+    if not all(_find_attribute(library, path) is not None for path in targets):
         return False
     if not all(_takes_one_request(_find_attribute(library, path)) for path in TRANSPORT_METHODS):
         return False
@@ -52,7 +55,8 @@ def _wrap_sync_transport(
     def handle_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
         if open_call is not None and open_call.served_response is not None:
-            return _serve_response(interception, open_call, request, library)
+            served = open_call.served_response
+            return _serve_response(interception, open_call, served, request, library)
         try:
             response = send_request(transport, request)
         except BaseException as error:
@@ -82,7 +86,8 @@ def _wrap_async_transport(
     async def handle_async_request(transport: object, request: Any) -> Any:
         open_call = _begin_call(interception, request, library)
         if open_call is not None and open_call.served_response is not None:
-            return _serve_response(interception, open_call, request, library)
+            served = open_call.served_response
+            return _serve_response(interception, open_call, served, request, library)
         try:
             response = await send_request(transport, request)
         except BaseException as error:
@@ -108,29 +113,22 @@ def _begin_call(interception: Interception, request: Any, library: ModuleType) -
 def _serve_response(
     interception: Interception,
     open_call: OpenCall,
+    served: RecordedResponse,
     request: Any,
     library: ModuleType,
 ) -> Any:
     try:
-        response = _build_served_response(open_call.served_response, request, library)
+        response = library.Response(
+            served.status,
+            headers=list(served.headers),
+            stream=library.ByteStream(served.body),
+            request=request,
+        )
     except BaseException as error:
         end_without_response(interception, open_call, error)
         raise
     interception.end_served(open_call)
     return response
-
-
-def _build_served_response(
-    served: RecordedResponse | None, request: Any, library: ModuleType
-) -> Any:
-    if served is None:
-        raise TypeError("a call with no served response cannot be served")
-    return library.Response(
-        served.status,
-        headers=list(served.headers),
-        stream=library.ByteStream(served.body),
-        request=request,
-    )
 
 
 def _record_response(

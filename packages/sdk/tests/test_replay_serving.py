@@ -1015,7 +1015,11 @@ def test_an_unreadable_request_is_faked_and_flagged(
     call_end = next(event for event in events if event["type"] == "end" and "answered" in event)
 
     assert completed.returncode == 0
-    assert "so it was faked" in completed.stderr
+    assert (
+        "irimi failed to describe an outbound call in a replay, so it was faked; "
+        "the replay carries on, faking any call irimi could not decide, "
+        "and its recording may be incomplete"
+    ) in completed.stderr
     assert json.loads(completed.stdout) == [200, "{}"]
     assert len(upstream.requests) == requests_before
     assert call_start["span_id"] == call_end["span_id"]
