@@ -23,7 +23,8 @@ tokens like any other call. Once the replay makes a write that is new or has dif
 skips a recorded write, every read answered from the recording after that is flagged
 `after_divergence`: its answer shows the world as the recorded run left it, not as the replay's
 writes would have. The workflow must live in a module that can be imported. Run the replay from the
-app's directory, with `IRIMI_SERVER_URL` set:
+app's directory. With `IRIMI_SERVER_URL` set it uses that server; without it, it reads the runs the
+app recorded to `.irimi` in that directory:
 
 ```sh
 irimi replay <run id>

@@ -24,7 +24,11 @@ def read_from_server(server_url: str, path: str, query: Mapping[str, str]) -> by
 
 
 def ask_server(server_url: str, path: str, question: Mapping[str, JsonValue]) -> bytes:
-    return _send(server_url, server_url.rstrip("/") + path, json.dumps(question).encode())
+    return send_to_server(server_url, path, json.dumps(question).encode())
+
+
+def send_to_server(server_url: str, path: str, body: bytes) -> bytes:
+    return _send(server_url, server_url.rstrip("/") + path, body)
 
 
 def _send(server_url: str, address: str, body_to_send: bytes | None) -> bytes:

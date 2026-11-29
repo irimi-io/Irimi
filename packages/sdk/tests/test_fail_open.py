@@ -1,7 +1,9 @@
+import json
 import os
 import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -193,6 +195,29 @@ def test_events_still_queued_at_exit_are_sent(fake_server: Any) -> None:
 @pytest.mark.parametrize("setup", ["", "irimi.init()"])
 def test_without_a_server_the_app_runs_as_before(setup: str) -> None:
     assert run_app(setup, teardown="print(irimi.flush())") == "ch_123\nTrue\n"
+
+
+def test_without_a_server_runs_are_written_to_local_files_git_ignores(tmp_path: Path) -> None:
+    run_app("irimi.init()")
+
+    [events_file] = (tmp_path / ".irimi" / "events").iterdir()
+    batches = [json.loads(line) for line in events_file.read_text().splitlines()]
+
+    assert [event["type"] for batch in batches for event in batch["events"]] == [
+        "start",
+        "start",
+        "end",
+        "end",
+    ]
+    assert (tmp_path / ".irimi" / ".gitignore").read_text() == "*\n"
+
+
+def test_local_files_that_cannot_be_written_never_affect_the_app(tmp_path: Path) -> None:
+    (tmp_path / ".irimi").write_text("not a directory")
+
+    output = run_app("irimi.init()", teardown="print(irimi.flush(10))")
+
+    assert output == "ch_123\nFalse\n"
 
 
 @pytest.mark.parametrize("allowed", ["None", "['psycopg', 7]", "7"])
