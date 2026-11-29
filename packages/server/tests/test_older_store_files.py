@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from irimi_store.sqlite_storage import SqliteStorageEngine
+from irimi_server.sqlite_storage import SqliteStorageEngine
 
 RECORDED_RUN = json.loads(
     (Path(__file__).parents[2] / "sdk/tests/fixtures/recorded_run.json").read_text()
@@ -96,21 +96,21 @@ def make_store_file_at_schema_version_2(database_path: Path, events: list[dict[s
 
 
 def test_a_store_file_from_before_data_was_kept_apart_reads_as_it_did(
-    tmp_path: Path, serve_store: Any
+    tmp_path: Path, serve_storage: Any
 ) -> None:
     database_path = tmp_path / "older.db"
     make_store_file_at_schema_version_2(database_path, [*RECORDED_RUN, LOOSE_CALL])
 
-    with serve_store(SqliteStorageEngine(database_path, time.time_ns)) as store:
-        _, replay = store.get("/v1/runs/t7c1/events")
-        _, loose = store.get("/v1/runs/t9/events")
-        _, runs = store.get("/api/v1/runs")
-        _, calls = store.get("/api/v1/unattached-calls")
-        _, tree = store.get("/api/v1/runs/t7c1")
-        _, call = store.get("/api/v1/runs/t7c1/calls/s3")
-        store.post("/v1/events", {"events": [LATE_NOTE, RECORDED_RUN[0]]})
-        _, grown = store.get(f"/v1/runs/t7c1/events?cursor={len(RECORDED_RUN)}")
-    with serve_store(SqliteStorageEngine(database_path, time.time_ns)) as reopened:
+    with serve_storage(SqliteStorageEngine(database_path, time.time_ns)) as server:
+        _, replay = server.get("/v1/runs/t7c1/events")
+        _, loose = server.get("/v1/runs/t9/events")
+        _, runs = server.get("/api/v1/runs")
+        _, calls = server.get("/api/v1/unattached-calls")
+        _, tree = server.get("/api/v1/runs/t7c1")
+        _, call = server.get("/api/v1/runs/t7c1/calls/s3")
+        server.post("/v1/events", {"events": [LATE_NOTE, RECORDED_RUN[0]]})
+        _, grown = server.get(f"/v1/runs/t7c1/events?cursor={len(RECORDED_RUN)}")
+    with serve_storage(SqliteStorageEngine(database_path, time.time_ns)) as reopened:
         _, read_again = reopened.get("/v1/runs/t7c1/events")
 
     assert replay == {"events": RECORDED_RUN, "next_cursor": None}

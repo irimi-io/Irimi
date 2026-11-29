@@ -25,7 +25,7 @@ def _read_page(destination: Destination, trace_id: str, cursor: str | None) -> P
     import urllib.parse
     import urllib.request
 
-    url = destination.store_url.rstrip("/") + RUN_EVENTS_PATH.format(
+    url = destination.server_url.rstrip("/") + RUN_EVENTS_PATH.format(
         trace_id=urllib.parse.quote(trace_id, safe="")
     )
     if cursor is not None:
@@ -41,7 +41,7 @@ def _read_page(destination: Destination, trace_id: str, cursor: str | None) -> P
         raise ReplayRefusal(_explain_unreadable(destination, trace_id)) from error
     except (OSError, http.client.HTTPException) as error:
         raise ReplayRefusal(
-            f"the store at {destination.store_url} could not be reached to read run {trace_id}"
+            f"the server at {destination.server_url} could not be reached to read run {trace_id}"
         ) from error
 
 
@@ -53,9 +53,11 @@ def _read_next_cursor(value: JsonValue, destination: Destination, trace_id: str)
 
 def _explain_answer(status: int, destination: Destination, trace_id: str) -> str:
     if status == 404:
-        return f"the store at {destination.store_url} holds no run with id {trace_id}"
-    return f"the store at {destination.store_url} answered {status} when asked for run {trace_id}"
+        return f"the server at {destination.server_url} holds no run with id {trace_id}"
+    return f"the server at {destination.server_url} answered {status} when asked for run {trace_id}"
 
 
 def _explain_unreadable(destination: Destination, trace_id: str) -> str:
-    return f"the store at {destination.store_url} did not answer with the events of run {trace_id}"
+    return (
+        f"the server at {destination.server_url} did not answer with the events of run {trace_id}"
+    )

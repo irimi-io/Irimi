@@ -11,12 +11,12 @@ from typing import Any
 
 import pytest
 import uvicorn
-from irimi_store.app import create_app
-from irimi_store.sqlite_storage import SqliteStorageEngine
-from irimi_store.storage import StorageEngine
+from irimi_server.app import create_app
+from irimi_server.sqlite_storage import SqliteStorageEngine
+from irimi_server.storage import StorageEngine
 
 
-class StoreClient:
+class ServerClient:
     def __init__(self, url: str) -> None:
         self.url = url
 
@@ -42,7 +42,7 @@ def storage(tmp_path: Path) -> StorageEngine:
 
 
 @contextmanager
-def serve(storage: StorageEngine) -> Iterator[StoreClient]:
+def serve(storage: StorageEngine) -> Iterator[ServerClient]:
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     server = uvicorn.Server(uvicorn.Config(create_app(storage), log_level="warning"))
@@ -51,18 +51,18 @@ def serve(storage: StorageEngine) -> Iterator[StoreClient]:
     while not server.started:
         thread.join(timeout=0.01)
     try:
-        yield StoreClient(f"http://127.0.0.1:{listener.getsockname()[1]}")
+        yield ServerClient(f"http://127.0.0.1:{listener.getsockname()[1]}")
     finally:
         server.should_exit = True
         thread.join(timeout=10)
 
 
 @pytest.fixture
-def store(storage: StorageEngine) -> Iterator[StoreClient]:
+def server(storage: StorageEngine) -> Iterator[ServerClient]:
     with serve(storage) as client:
         yield client
 
 
 @pytest.fixture
-def serve_store() -> Callable[[StorageEngine], AbstractContextManager[StoreClient]]:
+def serve_storage() -> Callable[[StorageEngine], AbstractContextManager[ServerClient]]:
     return serve

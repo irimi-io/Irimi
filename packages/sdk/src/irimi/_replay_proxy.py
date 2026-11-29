@@ -115,25 +115,25 @@ class ReplayProxy:
             return self.interception.begin(call, (field_names.CAUGHT_BY_PROXY,))
 
 
-def catch_escaping_calls(live_calls: LiveCalls, replay: Replay, store_url: str) -> None:
+def catch_escaping_calls(live_calls: LiveCalls, replay: Replay, server_url: str) -> None:
     try:
         proxy_url = ReplayProxy(live_calls, replay).start()
     except OSError as error:
         raise ReplayRefusal(
             f"the replay could not start the proxy that catches unpatched clients: {error}"
         ) from error
-    set_proxy_variables(os.environ, proxy_url, store_url)
+    set_proxy_variables(os.environ, proxy_url, server_url)
     urllib.request.install_opener(urllib.request.build_opener())
 
 
 def set_proxy_variables(
-    environment: MutableMapping[str, str], proxy_url: str, store_url: str
+    environment: MutableMapping[str, str], proxy_url: str, server_url: str
 ) -> None:
     for name in PROXY_VARIABLES:
         environment[name] = proxy_url
-    store_address = urlsplit(store_url).netloc.rpartition("@")[2]
+    server_address = urlsplit(server_url).netloc.rpartition("@")[2]
     for name in BYPASS_VARIABLES:
-        environment[name] = store_address
+        environment[name] = server_address
 
 
 class _ProxyServer(socketserver.ThreadingTCPServer):

@@ -22,30 +22,30 @@ def clear_proxy_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def local_store_url(tmp_path: Path) -> Iterator[str]:
-    store = subprocess.Popen(
-        [IRIMI, "store", "--port", "0", "--database", tmp_path / "store.db"],
+def local_server_url(tmp_path: Path) -> Iterator[str]:
+    server = subprocess.Popen(
+        [IRIMI, "server", "--port", "0", "--database", tmp_path / "store.db"],
         stdout=subprocess.PIPE,
         text=True,
     )
-    assert store.stdout is not None
+    assert server.stdout is not None
     try:
-        store_url = store.stdout.readline().strip()
-        yield store_url
+        server_url = server.stdout.readline().strip()
+        yield server_url
     finally:
-        store.terminate()
-        store.wait(timeout=10)
-        store.stdout.close()
+        server.terminate()
+        server.wait(timeout=10)
+        server.stdout.close()
 
 
 @pytest.fixture
 def run_irimi() -> Callable[..., subprocess.CompletedProcess[str]]:
     def run(
-        store_url: str, *arguments: str, cwd: Path | None = None
+        server_url: str, *arguments: str, cwd: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [IRIMI, *arguments],
-            env={**os.environ, "IRIMI_STORE_URL": store_url},
+            env={**os.environ, "IRIMI_SERVER_URL": server_url},
             cwd=cwd,
             capture_output=True,
             text=True,

@@ -204,7 +204,7 @@ def write_sender(library: str) -> str:
 
 
 def run_shadow_script(
-    store: Any,
+    server: Any,
     run_id: str,
     body: str,
     library: str = "httpx",
@@ -218,7 +218,7 @@ def run_shadow_script(
         [sys.executable, "-c", script],
         env={
             **inherited,
-            "IRIMI_STORE_URL": store.url,
+            "IRIMI_SERVER_URL": server.url,
             "IRIMI_REPLAY_RUN_ID": run_id,
             "REPLAY_CALLS": json.dumps(calls),
             "REPLAY_MODE": mode,
@@ -229,21 +229,21 @@ def run_shadow_script(
     )
 
 
-def store_run(store: Any, events: list[dict[str, Any]]) -> str:
+def store_run(server: Any, events: list[dict[str, Any]]) -> str:
     run_id = str(events[0]["trace_id"])
-    store.set_run_events(run_id, events)
+    server.set_run_events(run_id, events)
     return run_id
 
 
-def store_a_recorded_run(store: Any, recorded_events: TakeEvents) -> str:
-    return store_run(store, record_a_run(recorded_events))
+def store_a_recorded_run(server: Any, recorded_events: TakeEvents) -> str:
+    return store_run(server, record_a_run(recorded_events))
 
 
-def test_a_later_init_reports_shadow_mode(fake_store: Any, recorded_events: TakeEvents) -> None:
-    run_id = store_a_recorded_run(fake_store, recorded_events)
+def test_a_later_init_reports_shadow_mode(fake_server: Any, recorded_events: TakeEvents) -> None:
+    run_id = store_a_recorded_run(fake_server, recorded_events)
 
     completed = run_shadow_script(
-        fake_store, run_id, "print(irimi.init(store_url='http://elsewhere.test', version='9'))"
+        fake_server, run_id, "print(irimi.init(server_url='http://elsewhere.test', version='9'))"
     )
 
     assert "mode='shadow'" in completed.stdout
@@ -252,15 +252,15 @@ def test_a_later_init_reports_shadow_mode(fake_store: Any, recorded_events: Take
 
 
 def test_a_long_recording_loads_in_pages_and_skips_unknown_events(
-    fake_store: Any, recorded_events: TakeEvents
+    fake_server: Any, recorded_events: TakeEvents
 ) -> None:
     events = record_a_run(recorded_events)
     run_id = str(events[0]["trace_id"])
     note = {**events[0], "id": "note1", "type": "note"}
-    fake_store.set_run_events(run_id, [*events[:3], note, *events[3:]], page_size=2)
+    fake_server.set_run_events(run_id, [*events[:3], note, *events[3:]], page_size=2)
 
     completed = run_shadow_script(
-        fake_store, run_id, "print([call.name for call in recorded_run.calls])"
+        fake_server, run_id, "print([call.name for call in recorded_run.calls])"
     )
 
     assert completed.stdout == "['look_up_order', 'note_refund']\n"
@@ -272,15 +272,15 @@ def test_a_long_recording_loads_in_pages_and_skips_unknown_events(
     ids=["inside a workflow", "outside any workflow"],
 )
 def test_a_read_the_recording_lacks_is_answered_live_and_flagged(
-    fake_store: Any, recorded_events: TakeEvents, upstream: Any, body: str, monkeypatch: Any
+    fake_server: Any, recorded_events: TakeEvents, upstream: Any, body: str, monkeypatch: Any
 ) -> None:
-    run_id = store_a_recorded_run(fake_store, recorded_events)
+    run_id = store_a_recorded_run(fake_server, recorded_events)
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
 
-    completed = run_shadow_script(fake_store, run_id, body)
+    completed = run_shadow_script(fake_server, run_id, body)
     call_end = next(
         event
-        for event in fake_store.take_events()
+        for event in fake_server.take_events()
         if event["type"] == "end" and "answered" in event
     )
 
@@ -306,19 +306,19 @@ abandon_a_streamed_response()
 
 @pytest.mark.parametrize("library", ["httpx", "httpx2"])
 def test_a_live_response_dropped_unread_and_unclosed_is_still_ended(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     monkeypatch: Any,
     library: str,
 ) -> None:
-    run_id = store_a_recorded_run(fake_store, recorded_events)
+    run_id = store_a_recorded_run(fake_server, recorded_events)
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
 
-    completed = run_shadow_script(fake_store, run_id, ABANDON_A_STREAMED_RESPONSE, library)
+    completed = run_shadow_script(fake_server, run_id, ABANDON_A_STREAMED_RESPONSE, library)
     call_ends = [
         event
-        for event in fake_store.take_events()
+        for event in fake_server.take_events()
         if event["type"] == "end" and "answered" in event
     ]
 
@@ -379,13 +379,13 @@ def record_calls(
 
 
 def store_recorded_calls(
-    store: Any,
+    server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
     steps: tuple[tuple[Call, Answer], ...],
 ) -> str:
-    return store_run(store, record_calls(recorded_events, upstream, client, steps))
+    return store_run(server, record_calls(recorded_events, upstream, client, steps))
 
 
 def move_recorded_calls(
@@ -404,23 +404,23 @@ def json_answer(value: Any, **fields: Any) -> Answer:
 
 
 def replay_calls(
-    store: Any, run_id: str, upstream: Any, client: Client, calls: tuple[Call, ...]
+    server: Any, run_id: str, upstream: Any, client: Client, calls: tuple[Call, ...]
 ) -> tuple[list[list[Any]], list[dict[str, Any]], int]:
     requests_before = len(upstream.requests)
     completed = run_shadow_script(
-        store, run_id, "print(json.dumps(replay_calls()))", client.library, calls, client.mode
+        server, run_id, "print(json.dumps(replay_calls()))", client.library, calls, client.mode
     )
     assert completed.stderr == ""
     assert completed.returncode == 0
     answers = json.loads(completed.stdout)
     ended = [
-        event for event in store.take_events() if event["type"] == "end" and "answered" in event
+        event for event in server.take_events() if event["type"] == "end" and "answered" in event
     ]
     return answers, ended, len(upstream.requests) - requests_before
 
 
 def test_a_matching_read_is_served_from_the_recording(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -429,11 +429,11 @@ def test_a_matching_read_is_served_from_the_recording(
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     read: Call = ("GET", "/stock", None)
     run_id = store_recorded_calls(
-        fake_store, recorded_events, upstream, client, ((read, json_answer({"n": 5})),)
+        fake_server, recorded_events, upstream, client, ((read, json_answer({"n": 5})),)
     )
     upstream.set_answer("/stock", **json_answer({"n": 0}))
 
-    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (read,))
+    answers, ended, new_requests = replay_calls(fake_server, run_id, upstream, client, (read,))
 
     assert answers == [[200, '{"n": 5}']]
     assert new_requests == 0
@@ -441,7 +441,7 @@ def test_a_matching_read_is_served_from_the_recording(
 
 
 def test_a_changed_write_is_not_sent_and_gets_the_recorded_response(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -450,7 +450,7 @@ def test_a_changed_write_is_not_sent_and_gets_the_recorded_response(
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     recorded_write: Call = ("POST", "/refund", '{"amount": 5}')
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -458,7 +458,7 @@ def test_a_changed_write_is_not_sent_and_gets_the_recorded_response(
     )
 
     answers, ended, new_requests = replay_calls(
-        fake_store, run_id, upstream, client, (("POST", "/refund", '{"amount": 6}'),)
+        fake_server, run_id, upstream, client, (("POST", "/refund", '{"amount": 6}'),)
     )
 
     assert answers == [[200, '{"refund": "r-1"}']]
@@ -467,7 +467,7 @@ def test_a_changed_write_is_not_sent_and_gets_the_recorded_response(
 
 
 def test_a_new_write_is_not_sent_and_gets_the_generic_fake(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -475,7 +475,7 @@ def test_a_new_write_is_not_sent_and_gets_the_generic_fake(
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -483,7 +483,7 @@ def test_a_new_write_is_not_sent_and_gets_the_generic_fake(
     )
 
     answers, ended, new_requests = replay_calls(
-        fake_store, run_id, upstream, client, (("POST", "/charge", "{}"),)
+        fake_server, run_id, upstream, client, (("POST", "/charge", "{}"),)
     )
 
     assert answers == [[200, "{}"]]
@@ -492,7 +492,7 @@ def test_a_new_write_is_not_sent_and_gets_the_generic_fake(
 
 
 def test_an_unmatched_read_goes_live_and_is_flagged(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -500,7 +500,7 @@ def test_an_unmatched_read_goes_live_and_is_flagged(
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -509,7 +509,7 @@ def test_an_unmatched_read_goes_live_and_is_flagged(
     upstream.set_answer("/prices", **json_answer({"price": 3}))
 
     answers, ended, new_requests = replay_calls(
-        fake_store, run_id, upstream, client, (("GET", "/prices", None),)
+        fake_server, run_id, upstream, client, (("GET", "/prices", None),)
     )
 
     assert answers == [[200, '{"price": 3}']]
@@ -518,7 +518,7 @@ def test_an_unmatched_read_goes_live_and_is_flagged(
 
 
 def test_a_served_call_opens_no_connection(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -528,10 +528,10 @@ def test_a_served_call_opens_no_connection(
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     read: Call = ("GET", "/stock", None)
     events = record_calls(recorded_events, upstream, client, ((read, json_answer({"n": 5})),))
-    run_id = store_run(fake_store, move_recorded_calls(events, upstream.url, unused_url))
+    run_id = store_run(fake_server, move_recorded_calls(events, upstream.url, unused_url))
     monkeypatch.setenv("UPSTREAM_URL", unused_url)
 
-    answers, ended, _ = replay_calls(fake_store, run_id, upstream, client, (read,))
+    answers, ended, _ = replay_calls(fake_server, run_id, upstream, client, (read,))
 
     assert answers == [[200, '{"n": 5}']]
     assert ended[0]["answered"] == "recorded"
@@ -552,12 +552,12 @@ print(json.dumps([pool.urlopen("GET", "/stock", preload_content=False).json() fo
 
 @pytest.mark.parametrize("library", ["requests", "urllib3"])
 def test_a_served_call_gives_its_pooled_connection_back(
-    fake_store: Any, recorded_events: TakeEvents, upstream: Any, library: str, monkeypatch: Any
+    fake_server: Any, recorded_events: TakeEvents, upstream: Any, library: str, monkeypatch: Any
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     read: Call = ("GET", "/stock", None)
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         Client(library, "sync"),
@@ -565,7 +565,7 @@ def test_a_served_call_gives_its_pooled_connection_back(
     )
 
     completed = run_shadow_script(
-        fake_store,
+        fake_server,
         run_id,
         SENDS_THROUGH_ONE_POOLED_CONNECTION[library],
         library,
@@ -577,17 +577,17 @@ def test_a_served_call_gives_its_pooled_connection_back(
 
 
 def test_a_503_urllib3_retried_replays_to_the_answer_of_the_retry(
-    fake_store: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
+    fake_server: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     client = Client("urllib3", "sync")
     read: Call = ("GET", "/busy", None)
     upstream.set_first_answer("/busy", status=503, headers=[("Retry-After", "0")], chunks=[b"busy"])
     run_id = store_recorded_calls(
-        fake_store, recorded_events, upstream, client, ((read, json_answer({"n": 5})),)
+        fake_server, recorded_events, upstream, client, ((read, json_answer({"n": 5})),)
     )
 
-    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (read,))
+    answers, ended, new_requests = replay_calls(fake_server, run_id, upstream, client, (read,))
 
     assert answers == [[200, '{"n": 5}']]
     assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
@@ -598,11 +598,11 @@ MOVED: Call = ("GET", "/v1/stock", None)
 
 
 def store_a_recorded_redirect(
-    store: Any, recorded_events: TakeEvents, upstream: Any, client: Client
+    server: Any, recorded_events: TakeEvents, upstream: Any, client: Client
 ) -> str:
     upstream.set_answer("/v2/stock", **json_answer({"n": 2}))
     redirect = {"status": 307, "headers": [("Location", "/v2/stock")], "chunks": [b""]}
-    return store_recorded_calls(store, recorded_events, upstream, client, ((MOVED, redirect),))
+    return store_recorded_calls(server, recorded_events, upstream, client, ((MOVED, redirect),))
 
 
 @pytest.mark.parametrize(
@@ -611,12 +611,12 @@ def store_a_recorded_redirect(
     ids=name_client,
 )
 def test_a_recorded_redirect_replays_to_the_final_response(
-    fake_store: Any, recorded_events: TakeEvents, upstream: Any, client: Client, monkeypatch: Any
+    fake_server: Any, recorded_events: TakeEvents, upstream: Any, client: Client, monkeypatch: Any
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
-    run_id = store_a_recorded_redirect(fake_store, recorded_events, upstream, client)
+    run_id = store_a_recorded_redirect(fake_server, recorded_events, upstream, client)
 
-    answers, ended, new_requests = replay_calls(fake_store, run_id, upstream, client, (MOVED,))
+    answers, ended, new_requests = replay_calls(fake_server, run_id, upstream, client, (MOVED,))
 
     assert answers == [[200, '{"n": 2}']]
     assert [call_end["answered"] for call_end in ended] == ["recorded", "recorded"]
@@ -642,15 +642,15 @@ print(json.dumps(describe_followed_response()))
 
 
 def test_a_served_aiohttp_response_carries_its_url_request_and_history(
-    fake_store: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
+    fake_server: Any, recorded_events: TakeEvents, upstream: Any, monkeypatch: Any
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     client = Client("aiohttp", "async")
-    run_id = store_a_recorded_redirect(fake_store, recorded_events, upstream, client)
+    run_id = store_a_recorded_redirect(fake_server, recorded_events, upstream, client)
     requests_before = len(upstream.requests)
 
     completed = run_shadow_script(
-        fake_store, run_id, DESCRIBE_A_FOLLOWED_AIOHTTP_RESPONSE, client.library
+        fake_server, run_id, DESCRIBE_A_FOLLOWED_AIOHTTP_RESPONSE, client.library
     )
 
     assert completed.stderr == ""
@@ -695,7 +695,7 @@ except http_library.ConnectionError:
 
 @pytest.mark.parametrize("scheme", ["http", "https"])
 def test_a_served_call_never_reaches_the_proxy_and_a_live_one_does(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     refusing_proxy: ConnectionCounter,
@@ -707,17 +707,17 @@ def test_a_served_call_never_reaches_the_proxy_and_a_live_one_does(
     read: Call = ("GET", "/stock", None)
     events = record_calls(recorded_events, upstream, client, ((read, json_answer({"n": 5})),))
     address = f"{scheme}://api.example.test"
-    run_id = store_run(fake_store, move_recorded_calls(events, upstream.url, address))
+    run_id = store_run(fake_server, move_recorded_calls(events, upstream.url, address))
     monkeypatch.setenv("UPSTREAM_URL", address)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         monkeypatch.setenv(name, refusing_proxy.url)
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(name, "127.0.0.1")
 
-    answers, _, _ = replay_calls(fake_store, run_id, upstream, client, (read,))
+    answers, _, _ = replay_calls(fake_server, run_id, upstream, client, (read,))
     connections_while_served = refusing_proxy.connections
-    completed = run_shadow_script(fake_store, run_id, LIVE_READ_THROUGH_A_PROXY, "requests")
-    call_end = next(event for event in fake_store.take_events() if "answered" in event)
+    completed = run_shadow_script(fake_server, run_id, LIVE_READ_THROUGH_A_PROXY, "requests")
+    call_end = next(event for event in fake_server.take_events() if "answered" in event)
 
     assert answers == [[200, '{"n": 5}']]
     assert connections_while_served == 0
@@ -727,7 +727,7 @@ def test_a_served_call_never_reaches_the_proxy_and_a_live_one_does(
 
 
 def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -742,7 +742,7 @@ def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
     }
     chunked_answer = {"chunks": [b'{"parts":', b" [1,", b" 2]}"]}
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -750,7 +750,7 @@ def test_a_recorded_gzip_and_a_recorded_chunked_response_are_readable(
     )
 
     answers, ended, new_requests = replay_calls(
-        fake_store, run_id, upstream, client, (compressed, chunked)
+        fake_server, run_id, upstream, client, (compressed, chunked)
     )
 
     assert [json.loads(text) for _, text in answers] == [{"zipped": True}, {"parts": [1, 2]}]
@@ -848,7 +848,7 @@ def replace_recorded_text(
 
 @pytest.mark.parametrize("served_read", SERVED_READS.values(), ids=SERVED_READS.keys())
 def test_a_served_aiohttp_response_reads_like_a_live_one(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     served_read: ServedRead,
@@ -860,12 +860,12 @@ def test_a_served_aiohttp_response_reads_like_a_live_one(
         recorded_events, upstream, client, ((served_read.call, served_read.answer),)
     )
     replaced_events = replace_recorded_text(events, served_read.recorded_text_replaced)
-    run_id = store_run(fake_store, replaced_events)
+    run_id = store_run(fake_server, replaced_events)
     requests_before = len(upstream.requests)
     method, path, _ = served_read.call
 
     completed = run_shadow_script(
-        fake_store,
+        fake_server,
         run_id,
         READ_A_SERVED_AIOHTTP_RESPONSE.format(read=served_read.read, method=method, path=path),
         client.library,
@@ -901,7 +901,7 @@ print(replay_compressed_read().hex())
     ids=["by default", "turned off for the session", "turned off for the request"],
 )
 def test_aiohttp_decompresses_a_compressed_recording_only_when_it_auto_decompresses(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     session_options: str,
@@ -916,7 +916,7 @@ def test_aiohttp_decompresses_a_compressed_recording_only_when_it_auto_decompres
         "chunks": [zipped],
     }
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         Client("httpx", "async"),
@@ -925,7 +925,7 @@ def test_aiohttp_decompresses_a_compressed_recording_only_when_it_auto_decompres
     requests_before = len(upstream.requests)
 
     completed = run_shadow_script(
-        fake_store,
+        fake_server,
         run_id,
         READ_COMPRESSED_THROUGH_AIOHTTP.format(
             session_options=session_options, request_options=request_options
@@ -941,7 +941,7 @@ def test_aiohttp_decompresses_a_compressed_recording_only_when_it_auto_decompres
 
 @pytest.mark.parametrize("client", ASYNC_CLIENTS, ids=name_client)
 def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -950,7 +950,7 @@ def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     read: Call = ("GET", "/ticket", None)
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -958,7 +958,7 @@ def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
     )
 
     answers, _, new_requests = replay_calls(
-        fake_store, run_id, upstream, client, (read, read, read)
+        fake_server, run_id, upstream, client, (read, read, read)
     )
 
     assert sorted(json.loads(text)["ticket"] for _, text in answers) == [0, 1, 2]
@@ -966,7 +966,7 @@ def test_concurrent_identical_reads_each_get_their_own_recorded_answer(
 
 
 def test_an_unreadable_request_is_faked_and_flagged(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     upstream: Any,
     client: Client,
@@ -974,7 +974,7 @@ def test_an_unreadable_request_is_faked_and_flagged(
 ) -> None:
     monkeypatch.setenv("UPSTREAM_URL", upstream.url)
     run_id = store_recorded_calls(
-        fake_store,
+        fake_server,
         recorded_events,
         upstream,
         client,
@@ -983,13 +983,13 @@ def test_an_unreadable_request_is_faked_and_flagged(
     requests_before = len(upstream.requests)
 
     completed = run_shadow_script(
-        fake_store,
+        fake_server,
         run_id,
         "print(json.dumps(replay_unreadable_request()))",
         client.library,
         mode=client.mode,
     )
-    events = fake_store.take_events()
+    events = fake_server.take_events()
     call_start = next(event for event in events if event.get("name") == "undescribed call")
     call_end = next(event for event in events if event["type"] == "end" and "answered" in event)
 

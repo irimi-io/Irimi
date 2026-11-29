@@ -6,10 +6,10 @@ from pathlib import Path
 from irimi._wire import EndEvent, Event, JsonValue, StartEvent, parse_event
 from irimi._wire.events import DIGITS_IN_LARGEST_WHOLE_NUMBER, LARGEST_WHOLE_NUMBER
 
-from irimi_store.pages import InvalidCursorError, Page, count_items_that_fit
-from irimi_store.sqlite_schema import is_unattached, migrate
-from irimi_store.storage import CORE_FIELD_NAMES, RootSet, StoredRoot
-from irimi_store.stored_fields import StoredFields, join_fields, split_fields
+from irimi_server.pages import InvalidCursorError, Page, count_items_that_fit
+from irimi_server.sqlite_schema import is_unattached, migrate
+from irimi_server.storage import CORE_FIELD_NAMES, RootSet, StoredRoot
+from irimi_server.stored_fields import StoredFields, join_fields, split_fields
 
 CORE_FIELD_COLUMNS = ", ".join(CORE_FIELD_NAMES)
 INSERT_EVENT = f"""
@@ -191,9 +191,9 @@ def _read_arrival_cursor(cursor: str | None, arrival_on_the_first_page: int) -> 
         return arrival_on_the_first_page
     is_whole_number = cursor.isascii() and cursor.isdigit()
     if not is_whole_number or len(cursor) > DIGITS_IN_LARGEST_WHOLE_NUMBER:
-        raise InvalidCursorError("cursor: not one this store issued")
+        raise InvalidCursorError("cursor: not one this server issued")
     if int(cursor) > LARGEST_WHOLE_NUMBER:
-        raise InvalidCursorError("cursor: not one this store issued")
+        raise InvalidCursorError("cursor: not one this server issued")
     return int(cursor)
 
 

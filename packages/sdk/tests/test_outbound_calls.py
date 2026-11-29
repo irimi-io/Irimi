@@ -268,10 +268,10 @@ def print_init_results(arguments: str) -> str:
     return completed.stdout
 
 
-def test_init_reports_the_libraries_it_patched(fake_store: Any) -> None:
+def test_init_reports_the_libraries_it_patched(fake_server: Any) -> None:
     patched = "patched=('httpx', 'httpx2', 'urllib3', 'aiohttp'), unpatched=()"
 
-    assert print_init_results(f"store_url={fake_store.url!r}") == (
+    assert print_init_results(f"server_url={fake_server.url!r}") == (
         f"InitResult(mode='normal', {patched})\n" * 2
     )
     assert print_init_results("") == "InitResult(mode='normal', patched=(), unpatched=())\n" * 2

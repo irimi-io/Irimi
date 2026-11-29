@@ -148,14 +148,14 @@ def record(app: App, recorded_events: TakeEvents, steps: list[Step]) -> list[dic
     return recorded_events()
 
 
-def replay(store: Any, app: App, events: list[dict[str, Any]], steps: list[Step]) -> Replayed:
-    store.set_run_events(events[0]["trace_id"], events)
+def replay(server: Any, app: App, events: list[dict[str, Any]], steps: list[Step]) -> Replayed:
+    server.set_run_events(events[0]["trace_id"], events)
     inherited = {name: value for name, value in os.environ.items() if not name.startswith("IRIMI_")}
     completed = subprocess.run(
         [sys.executable, "-c", REPLAY_SCRIPT.substitute(module=app.name)],
         env={
             **inherited,
-            "IRIMI_STORE_URL": store.url,
+            "IRIMI_SERVER_URL": server.url,
             "IRIMI_REPLAY_RUN_ID": events[0]["trace_id"],
             "REPLAY_STEPS": json.dumps(steps),
             "PYTHONPATH": str(app.directory),
@@ -167,7 +167,7 @@ def replay(store: Any, app: App, events: list[dict[str, Any]], steps: list[Step]
     assert completed.stderr == ""
     assert completed.returncode == 0
     returned, executions, started_runs = completed.stdout.splitlines()
-    replayed_events = store.take_events()
+    replayed_events = server.take_events()
     return Replayed(
         returned=returned,
         executions=json.loads(executions),
@@ -183,19 +183,21 @@ def name_ends(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def record_and_replay(
-    store: Any,
+    server: Any,
     recorded_events: TakeEvents,
     app: App,
     recorded_steps: list[Step],
     replayed_steps: list[Step],
 ) -> Replayed:
-    return replay(store, app, record(app, recorded_events, recorded_steps), replayed_steps)
+    return replay(server, app, record(app, recorded_events, recorded_steps), replayed_steps)
 
 
 def test_a_write_with_the_same_arguments_returns_the_recorded_value_and_does_not_run(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [("save", "a")], [("save", "a")])
+    replayed = record_and_replay(
+        fake_server, recorded_events, app, [("save", "a")], [("save", "a")]
+    )
     save = replayed.ends["save"]
 
     assert (replayed.returned, replayed.executions) == ("[Row(row_id=1, title='a')]", [])
@@ -205,9 +207,11 @@ def test_a_write_with_the_same_arguments_returns_the_recorded_value_and_does_not
 
 
 def test_a_write_with_other_arguments_returns_the_recorded_value_marked_changed(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [("save", "a")], [("save", "b")])
+    replayed = record_and_replay(
+        fake_server, recorded_events, app, [("save", "a")], [("save", "b")]
+    )
     save = replayed.ends["save"]
 
     assert (replayed.returned, replayed.executions) == ("[Row(row_id=1, title='a')]", [])
@@ -219,9 +223,9 @@ def test_a_write_with_other_arguments_returns_the_recorded_value_marked_changed(
 
 
 def test_a_write_the_recording_never_made_returns_its_fake(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [], [("save", "a")])
+    replayed = record_and_replay(fake_server, recorded_events, app, [], [("save", "a")])
     save = replayed.ends["save"]
 
     assert (replayed.returned, replayed.executions) == ("[{'row_id': 0}]", [])
@@ -231,9 +235,9 @@ def test_a_write_the_recording_never_made_returns_its_fake(
 
 @pytest.mark.parametrize("function", ["archive", "erase"], ids=["no fake", "fake=None"])
 def test_a_new_write_without_a_fake_returns_none(
-    fake_store: Any, recorded_events: TakeEvents, app: App, function: str
+    fake_server: Any, recorded_events: TakeEvents, app: App, function: str
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [], [(function, "a")])
+    replayed = record_and_replay(fake_server, recorded_events, app, [], [(function, "a")])
     write = replayed.ends[function]
 
     assert (replayed.returned, replayed.executions) == ("[None]", [])
@@ -242,9 +246,11 @@ def test_a_new_write_without_a_fake_returns_none(
 
 
 def test_a_read_with_no_match_runs_live(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [("load", "a")], [("load", "b")])
+    replayed = record_and_replay(
+        fake_server, recorded_events, app, [("load", "a")], [("load", "b")]
+    )
     load = replayed.ends["load"]
 
     assert (replayed.returned, replayed.executions) == ("[Row(row_id=2, title='b')]", ["load"])
@@ -252,9 +258,11 @@ def test_a_read_with_no_match_runs_live(
 
 
 def test_a_recorded_dataclass_is_returned_as_a_dataclass(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
-    replayed = record_and_replay(fake_store, recorded_events, app, [("load", "a")], [("load", "a")])
+    replayed = record_and_replay(
+        fake_server, recorded_events, app, [("load", "a")], [("load", "a")]
+    )
     load = replayed.ends["load"]
 
     assert (replayed.returned, replayed.executions) == ("[Row(row_id=2, title='a')]", [])
@@ -263,10 +271,10 @@ def test_a_recorded_dataclass_is_returned_as_a_dataclass(
 
 
 def test_a_write_inside_a_plain_function_is_skipped_while_the_plain_function_runs(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
     replayed = record_and_replay(
-        fake_store, recorded_events, app, [("handle", "a")], [("handle", "a")]
+        fake_server, recorded_events, app, [("handle", "a")], [("handle", "a")]
     )
     handle, save = replayed.ends["handle"], replayed.ends["save"]
 
@@ -276,10 +284,10 @@ def test_a_write_inside_a_plain_function_is_skipped_while_the_plain_function_run
 
 
 def test_a_session_argument_is_ignored_when_matching(
-    fake_store: Any, recorded_events: TakeEvents, app: App
+    fake_server: Any, recorded_events: TakeEvents, app: App
 ) -> None:
     replayed = record_and_replay(
-        fake_store,
+        fake_server,
         recorded_events,
         app,
         [("save_in_session", "a")],
@@ -301,7 +309,7 @@ def test_a_session_argument_is_ignored_when_matching(
     ids=["write", "read"],
 )
 def test_a_recorded_value_that_cannot_be_rebuilt_fakes_a_write_and_runs_a_read(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     app: App,
     step: Step,
@@ -312,7 +320,7 @@ def test_a_recorded_value_that_cannot_be_rebuilt_fakes_a_write_and_runs_a_read(
     events = record(app, recorded_events, [step])
     renamed = json.dumps(events).replace(f"{app.name}.Row", f"{app.name}.RemovedRow")
 
-    replayed = replay(fake_store, app, json.loads(renamed), [step])
+    replayed = replay(fake_server, app, json.loads(renamed), [step])
     end = replayed.ends[step[0]]
 
     assert (replayed.returned, replayed.executions) == (returned, executions)
@@ -328,7 +336,7 @@ def test_a_recorded_value_that_cannot_be_rebuilt_fakes_a_write_and_runs_a_read(
     ids=["write", "read"],
 )
 def test_a_recorded_call_that_raised_fakes_a_write_and_runs_a_read(
-    fake_store: Any,
+    fake_server: Any,
     recorded_events: TakeEvents,
     app: App,
     monkeypatch: pytest.MonkeyPatch,
@@ -341,7 +349,7 @@ def test_a_recorded_call_that_raised_fakes_a_write_and_runs_a_read(
     with pytest.raises(RuntimeError, match="the database is down"):
         app.module.run([step])
 
-    replayed = replay(fake_store, app, recorded_events(), [step])
+    replayed = replay(fake_server, app, recorded_events(), [step])
     end = replayed.ends[step[0]]
 
     assert (replayed.returned, replayed.executions) == (returned, executions)

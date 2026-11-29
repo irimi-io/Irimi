@@ -71,54 +71,54 @@ def write_app(directory: Path, body: str) -> None:
     (directory / "ticket_app.py").write_text(APP.format(body=indented_body))
 
 
-def record(store_url: str, directory: Path) -> None:
+def record(server_url: str, directory: Path) -> None:
     subprocess.run(
         [sys.executable, "-B", "-c", HANDLE_A_TICKET],
         cwd=directory,
-        env={**os.environ, "IRIMI_STORE_URL": store_url},
+        env={**os.environ, "IRIMI_SERVER_URL": server_url},
         timeout=60,
         check=True,
     )
 
 
-def newest_run_id(store_url: str, run_irimi: Any) -> str:
-    run_id: str = json.loads(run_irimi(store_url, "runs", "--json").stdout)["runs"][0]["id"]
+def newest_run_id(server_url: str, run_irimi: Any) -> str:
+    run_id: str = json.loads(run_irimi(server_url, "runs", "--json").stdout)["runs"][0]["id"]
     return run_id
 
 
-def read_call(store_url: str, run_id: str, span_id: str) -> dict[str, Any]:
-    with urllib.request.urlopen(f"{store_url}/api/v1/runs/{run_id}/calls/{span_id}") as answer:
+def read_call(server_url: str, run_id: str, span_id: str) -> dict[str, Any]:
+    with urllib.request.urlopen(f"{server_url}/api/v1/runs/{run_id}/calls/{span_id}") as answer:
         call: dict[str, Any] = json.loads(answer.read())["call"]
     return call
 
 
 def read_root_and_calls(
-    store_url: str, run_irimi: Any, run_id: str
+    server_url: str, run_irimi: Any, run_id: str
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    root = json.loads(run_irimi(store_url, "runs", run_id, "--json").stdout)["run"]["root"]
-    calls = [read_call(store_url, run_id, child["span_id"]) for child in root["children"]]
-    return read_call(store_url, run_id, root["span_id"]), calls
+    root = json.loads(run_irimi(server_url, "runs", run_id, "--json").stdout)["run"]["root"]
+    calls = [read_call(server_url, run_id, child["span_id"]) for child in root["children"]]
+    return read_call(server_url, run_id, root["span_id"]), calls
 
 
 def replay_changed_app(
-    store_url: str, run_irimi: Any, directory: Path, recorded_body: str, replayed_body: str
+    server_url: str, run_irimi: Any, directory: Path, recorded_body: str, replayed_body: str
 ) -> tuple[Any, dict[str, Any], list[dict[str, Any]]]:
     write_app(directory, recorded_body)
-    record(store_url, directory)
-    run_id = newest_run_id(store_url, run_irimi)
+    record(server_url, directory)
+    run_id = newest_run_id(server_url, run_irimi)
     write_app(directory, replayed_body)
-    replayed = run_irimi(store_url, "replay", run_id, cwd=directory)
-    replay_id = newest_run_id(store_url, run_irimi)
+    replayed = run_irimi(server_url, "replay", run_id, cwd=directory)
+    replay_id = newest_run_id(server_url, run_irimi)
     assert replay_id != run_id
-    root, calls = read_root_and_calls(store_url, run_irimi, replay_id)
+    root, calls = read_root_and_calls(server_url, run_irimi, replay_id)
     return replayed, root, calls
 
 
 def test_an_unpatched_plain_http_write_is_faked_and_flagged(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, SEND_A_REFUND, SEND_A_REFUND
+        local_server_url, run_irimi, tmp_path, SEND_A_REFUND, SEND_A_REFUND
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -131,10 +131,10 @@ def test_an_unpatched_plain_http_write_is_faked_and_flagged(
 
 
 def test_an_unpatched_plain_http_read_goes_live_and_is_flagged(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -149,7 +149,7 @@ def test_an_unpatched_plain_http_read_goes_live_and_is_flagged(
 @pytest.mark.parametrize("variable", ["NO_PROXY", "no_proxy"])
 @pytest.mark.parametrize("bypassed", ["*", "localhost,127.0.0.1"])
 def test_an_unpatched_write_is_faked_whatever_no_proxy_lets_bypass(
-    local_store_url: str,
+    local_server_url: str,
     run_irimi: Any,
     upstream: Any,
     tmp_path: Path,
@@ -160,7 +160,7 @@ def test_an_unpatched_write_is_faked_whatever_no_proxy_lets_bypass(
     monkeypatch.setenv(variable, bypassed)
 
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, SEND_A_REFUND, SEND_A_REFUND
+        local_server_url, run_irimi, tmp_path, SEND_A_REFUND, SEND_A_REFUND
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -173,10 +173,10 @@ def test_an_unpatched_write_is_faked_whatever_no_proxy_lets_bypass(
 
 
 def test_an_unpatched_write_after_a_live_call_to_the_same_host_has_ended_is_faked(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, _, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_THEN_SEND_A_REFUND
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_THEN_SEND_A_REFUND
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -188,10 +188,10 @@ def test_an_unpatched_write_after_a_live_call_to_the_same_host_has_ended_is_fake
 
 
 def test_an_unpatched_https_connection_is_refused_without_needing_a_certificate(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url,
+        local_server_url,
         run_irimi,
         tmp_path,
         DO_NOTHING,
@@ -206,14 +206,14 @@ def test_an_unpatched_https_connection_is_refused_without_needing_a_certificate(
 
 
 def test_an_unpatched_https_connection_is_refused_and_flagged(
-    local_store_url: str,
+    local_server_url: str,
     run_irimi: Any,
     upstream: Any,
     secure_upstream: list[str],
     tmp_path: Path,
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_OVER_HTTPS
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_OVER_HTTPS
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -224,10 +224,10 @@ def test_an_unpatched_https_connection_is_refused_and_flagged(
 
 
 def test_a_live_call_the_sdk_made_passes_through_the_proxy(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_WITH_HTTPX2
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_WITH_HTTPX2
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -240,14 +240,14 @@ def test_a_live_call_the_sdk_made_passes_through_the_proxy(
 
 
 def test_a_live_https_call_the_sdk_made_is_tunnelled(
-    local_store_url: str,
+    local_server_url: str,
     run_irimi: Any,
     upstream: Any,
     secure_upstream: list[str],
     tmp_path: Path,
 ) -> None:
     replayed, root, calls = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_WITH_HTTPX2_OVER_HTTPS
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, READ_A_CHARGE_WITH_HTTPX2_OVER_HTTPS
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")
@@ -259,11 +259,11 @@ def test_a_live_https_call_the_sdk_made_is_tunnelled(
     assert "caught_by_proxy" not in calls[0]["flags"]
 
 
-def test_the_replays_own_recording_still_reaches_the_store(
-    local_store_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
+def test_the_replays_own_recording_still_reaches_the_server(
+    local_server_url: str, run_irimi: Any, upstream: Any, tmp_path: Path
 ) -> None:
     replayed, root, _ = replay_changed_app(
-        local_store_url, run_irimi, tmp_path, DO_NOTHING, DO_NOTHING
+        local_server_url, run_irimi, tmp_path, DO_NOTHING, DO_NOTHING
     )
 
     assert (replayed.returncode, replayed.stderr) == (0, "")

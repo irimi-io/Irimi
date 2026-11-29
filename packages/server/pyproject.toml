@@ -1,7 +1,7 @@
 [project]
-name = "irimi-store"
+name = "irimi-server"
 version = "0.0.0"
-description = "The irimi run store."
+description = "The irimi server."
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [

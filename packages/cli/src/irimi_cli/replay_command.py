@@ -2,14 +2,14 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
-from irimi._sdk import REPLAY_RUN_VARIABLE, STORE_URL_VARIABLE
+from irimi._sdk import REPLAY_RUN_VARIABLE, SERVER_URL_VARIABLE
 from irimi._unpatched_clients import ALLOW_UNPATCHED_VARIABLE
 
 REPLAY_CHILD = "irimi._replay_child"
 
 
 def replay_run(
-    store_url: str,
+    server_url: str,
     run_id: str,
     allowed_unpatched: Sequence[str],
     environment_variables: Mapping[str, str],
@@ -18,7 +18,7 @@ def replay_run(
         [sys.executable, "-m", REPLAY_CHILD],
         env={
             **environment_variables,
-            STORE_URL_VARIABLE: store_url,
+            SERVER_URL_VARIABLE: server_url,
             REPLAY_RUN_VARIABLE: run_id,
             ALLOW_UNPATCHED_VARIABLE: ",".join(allowed_unpatched),
         },

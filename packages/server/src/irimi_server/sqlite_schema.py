@@ -7,8 +7,8 @@ from pathlib import Path
 
 from irimi._wire import JsonValue
 
-from irimi_store.flags import read_flags
-from irimi_store.stored_fields import split_fields
+from irimi_server.flags import read_flags
+from irimi_server.stored_fields import split_fields
 
 CREATE_EVENTS_TABLE = """
 CREATE TABLE IF NOT EXISTS events (
@@ -119,7 +119,7 @@ def migrate(database_path: Path) -> None:
         if version > len(SCHEMA_STEPS):
             raise NewerSchemaError(
                 f"{database_path} has schema version {version},"
-                f" and this store knows up to {len(SCHEMA_STEPS)}"
+                f" and this server knows up to {len(SCHEMA_STEPS)}"
             )
         _switch_to_write_ahead_log(connection)
         while _read_version(connection) < len(SCHEMA_STEPS):
