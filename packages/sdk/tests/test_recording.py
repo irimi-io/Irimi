@@ -149,14 +149,14 @@ def hand_back(value: object) -> object:
 
 
 def test_a_workflow_run_is_recorded_as_a_tree_of_start_and_end_events(
-    recorded_events: TakeEvents, recording_store: Any
+    recorded_events: TakeEvents, recording_server: Any
 ) -> None:
     assert handle_ticket({"id": "T-1042"}) == "Refund issued"
 
     run_start, step_start, step_end, run_end = recorded_events()
 
     assert parse_batch({"events": [run_start, step_start, step_end, run_end]}).refused == ()
-    assert set(recording_store.paths) == {"/v1/events"}
+    assert set(recording_server.paths) == {"/v1/events"}
     assert [event["type"] for event in (run_start, step_start, step_end, run_end)] == [
         "start",
         "start",

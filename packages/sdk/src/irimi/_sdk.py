@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from irimi._delivery import Destination, StoreClient
+from irimi._delivery import Destination, ServerClient
 from irimi._divergence import DivergenceFlagging
 from irimi._drops import DropTally
 from irimi._exporter import Exporter
@@ -25,7 +25,7 @@ from irimi._replay_refusals import ReplayRefusal
 
 logger = logging.getLogger("irimi")
 
-STORE_URL_VARIABLE = "IRIMI_STORE_URL"
+SERVER_URL_VARIABLE = "IRIMI_SERVER_URL"
 REPLAY_RUN_VARIABLE = "IRIMI_REPLAY_RUN_ID"
 IGNORED_CLIENT_NAME_WARNING = (
     "irimi.init ignored a dangerously_allow_unpatched value that is not a client name"
@@ -55,7 +55,7 @@ class InitResult:
 
 @dataclass(frozen=True)
 class InitArguments:
-    store_url: str | None
+    server_url: str | None
     api_key: str | None
     version: str | None
     environment: str | None
@@ -133,7 +133,7 @@ class Sdk:
             if self._is_replaying or self._first_arguments is not None:
                 raise ReplayRefusal("irimi was initialised before the replay started")
             destination = Destination(
-                store_url=_require(environment_variables, STORE_URL_VARIABLE),
+                server_url=_require(environment_variables, SERVER_URL_VARIABLE),
                 api_key=environment_variables.get("IRIMI_API_KEY"),
             )
             source_run = _require(environment_variables, REPLAY_RUN_VARIABLE)
@@ -199,14 +199,14 @@ class Sdk:
         environment_variables: Mapping[str, str],
         working_directory: Path,
     ) -> InitResult:
-        store_url = arguments.store_url or environment_variables.get(STORE_URL_VARIABLE)
-        if not store_url:
+        server_url = arguments.server_url or environment_variables.get(SERVER_URL_VARIABLE)
+        if not server_url:
             logger.warning(
-                "irimi has no store URL, so nothing is recorded; set %s", STORE_URL_VARIABLE
+                "irimi has no server URL, so nothing is recorded; set %s", SERVER_URL_VARIABLE
             )
             return NORMAL_RUN
         destination = Destination(
-            store_url=store_url,
+            server_url=server_url,
             api_key=arguments.api_key or environment_variables.get("IRIMI_API_KEY"),
         )
         settings = RunSettings(
@@ -220,7 +220,7 @@ class Sdk:
         return InitResult(mode="normal", patched=report.patched, unpatched=report.unpatched)
 
     def _start_exporting(self, destination: Destination) -> Recorder:
-        self._exporter = Exporter(StoreClient(destination).send_batch, self._drops)
+        self._exporter = Exporter(ServerClient(destination).send_batch, self._drops)
         return Recorder(self._exporter.enqueue, time.time_ns)
 
     @property
@@ -248,16 +248,16 @@ SDK = Sdk(os.environ)
 
 def init(
     *,
-    store_url: str | None = None,
+    server_url: str | None = None,
     api_key: str | None = None,
     version: str | None = None,
     environment: str | None = None,
     dangerously_allow_unpatched: Sequence[str] = (),
 ) -> InitResult:
-    """Start recording workflow runs and sending them to the run store.
+    """Start recording workflow runs and sending them to the irimi server.
 
     Call it once, at startup. Each argument falls back to an environment variable:
-    `IRIMI_STORE_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a store
+    `IRIMI_SERVER_URL`, `IRIMI_API_KEY`, `IRIMI_VERSION` and `IRIMI_ENVIRONMENT`. Without a server
     URL nothing is recorded. `version` names the deployment and falls back to the git commit.
 
     A replay stops when it finds a client irimi cannot intercept, such as a database driver: once
@@ -269,12 +269,12 @@ def init(
     In a process a replay's workflow starts, such as a `multiprocessing` worker, it records
     nothing and returns mode "shadow".
 
-    It never raises and never blocks: if the store cannot be reached, recording is dropped and
+    It never raises and never blocks: if the server cannot be reached, recording is dropped and
     the app carries on. A second call is ignored.
     """
     try:
         arguments = InitArguments(
-            store_url=store_url,
+            server_url=server_url,
             api_key=api_key,
             version=version,
             environment=environment,
@@ -300,7 +300,7 @@ def _read_client_names(names: object) -> tuple[str, ...]:
 
 
 def flush(timeout: float | None = None) -> bool:
-    """Wait until everything recorded so far has been sent to the run store.
+    """Wait until everything recorded so far has been sent to the irimi server.
 
     Returns whether everything was sent within `timeout` seconds; with no timeout it waits until
     sending finishes or fails. It never raises. Sending already happens in the background and

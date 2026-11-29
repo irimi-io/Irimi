@@ -21,16 +21,16 @@ handle_ticket({"id": "T-1042", "text": "Charged twice"})
 """
 
 
-def test_a_run_recorded_in_an_app_arrives_in_the_store(store: Any) -> None:
+def test_a_run_recorded_in_an_app_arrives_in_the_server(server: Any) -> None:
     subprocess.run(
         [sys.executable, "-c", APP],
-        env={**os.environ, "IRIMI_STORE_URL": store.url, "IRIMI_ENVIRONMENT": "production"},
+        env={**os.environ, "IRIMI_SERVER_URL": server.url, "IRIMI_ENVIRONMENT": "production"},
         timeout=60,
         check=True,
     )
 
-    (run,) = store.get("/api/v1/runs")[1]["runs"]
-    run_start, step_start, step_end, run_end = store.get(f"/v1/runs/{run['id']}/events")[1][
+    (run,) = server.get("/api/v1/runs")[1]["runs"]
+    run_start, step_start, step_end, run_end = server.get(f"/v1/runs/{run['id']}/events")[1][
         "events"
     ]
 
@@ -75,16 +75,16 @@ handle_ticket(Ticket(id="T-1042", text="Charged twice"), customer=Customer(id="C
 """
 
 
-def test_a_run_given_objects_arrives_with_their_fields_and_is_replayable(store: Any) -> None:
+def test_a_run_given_objects_arrives_with_their_fields_and_is_replayable(server: Any) -> None:
     subprocess.run(
         [sys.executable, "-c", APP_GIVEN_OBJECTS],
-        env={**os.environ, "IRIMI_STORE_URL": store.url},
+        env={**os.environ, "IRIMI_SERVER_URL": server.url},
         timeout=60,
         check=True,
     )
 
-    (run,) = store.get("/api/v1/runs")[1]["runs"]
-    call = store.get(f"/api/v1/runs/{run['id']}/calls/{run['span_id']}")[1]["call"]
+    (run,) = server.get("/api/v1/runs")[1]["runs"]
+    call = server.get(f"/api/v1/runs/{run['id']}/calls/{run['span_id']}")[1]["call"]
     customer = {"$irimi": "object", "type": "__main__.Customer", "fields": {"id": "C-7"}}
 
     assert (run["flags"], run["conditions"]) == ([], [])

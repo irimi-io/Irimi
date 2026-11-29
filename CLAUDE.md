@@ -18,25 +18,26 @@ own `tests/`.
 
 ```
 packages/
-  sdk/        irimi: init, the decorators, HTTP interception, export to the store
-  store/      the run store service: ingest, assembled runs, the replay read
-  cli/        irimi runs | replay | diff, and starting a local store
+  sdk/        irimi: init, the decorators, HTTP interception, export to the server
+  server/     the irimi server: ingest, assembled runs, the replay read, over a store
+              (`StorageEngine`)
+  cli/        irimi runs | replay | diff, and starting a local server
 ```
 
 - The SDK runs inside customers' production apps. It has as few dependencies as possible, never
-  imports from `store` or `cli`, and supports older Python than the rest (3.10+; the rest 3.12+).
+  imports from `server` or `cli`, and supports older Python than the rest (3.10+; the rest 3.12+).
 - Only the SDK is published, as `irimi` on PyPI, so `pip install irimi` is the whole install.
-  `irimi-store` and `irimi-cli` are marked `Private :: Do Not Upload` until we decide how they
+  `irimi-server` and `irimi-cli` are marked `Private :: Do Not Upload` until we decide how they
   ship.
-- The CLI reaches the store only through the store's HTTP API, never through its storage.
+- The CLI reaches the server only through the server's HTTP API, never through its storage.
 - The wire format is defined once and imported by both sides. Never copy a message shape.
 - New code goes in the package that owns the behaviour. Ask before adding a package.
 
 ## The three boundaries
 
 1. User code to SDK: `init`, `@irimi.workflow`, `@irimi.function`, `flush`.
-2. SDK to store: the wire format, versioned in the URL (`/v1/...`).
-3. Store to readers: the CLI, users' own scripts, later the UI.
+2. SDK to server: the wire format, versioned in the URL (`/v1/...`).
+3. Server to readers: the CLI, users' own scripts, later the UI.
 
 Each is versioned from day one and changes by addition only: unknown fields are kept or ignored,
 never rejected. A change to the public SDK surface or the wire format needs an explicit OK first.
@@ -79,7 +80,7 @@ Two rules that hold everywhere:
 ## Tests
 
 - Tests live in each package's `tests/`, never next to the code, and no test code ships in `src/`.
-- Test behaviour through public interfaces: the SDK's API, the store's HTTP API, the CLI. Never
+- Test behaviour through public interfaces: the SDK's API, the server's HTTP API, the CLI. Never
   test private functions. A refactor that changes no behaviour must not break a test.
 - Keep them few and concise. One test per behaviour that matters, not one per function or per
   branch. Use `pytest.mark.parametrize` when cases differ only in data.

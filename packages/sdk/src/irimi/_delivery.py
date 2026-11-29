@@ -25,13 +25,13 @@ class Delivery:
 
 @dataclass(frozen=True)
 class Destination:
-    store_url: str
+    server_url: str
     api_key: str | None
 
 
-class StoreClient:
+class ServerClient:
     def __init__(self, destination: Destination) -> None:
-        self._events_url = destination.store_url.rstrip("/") + EVENTS_PATH
+        self._events_url = destination.server_url.rstrip("/") + EVENTS_PATH
         self._headers = {"Content-Type": "application/json"}
         if destination.api_key:
             self._headers["Authorization"] = f"Bearer {destination.api_key}"

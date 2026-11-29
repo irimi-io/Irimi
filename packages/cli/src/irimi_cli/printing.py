@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
-from irimi_store.pages import Page
-from irimi_store.reader_documents import Node, RunSummary, RunTree
+from irimi_server.pages import Page
+from irimi_server.reader_documents import Node, RunSummary, RunTree
 
 MISSING = "-"
 COLUMN_GAP = "  "

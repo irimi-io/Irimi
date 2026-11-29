@@ -2,11 +2,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.routing import Route
 
-from irimi_store.answers import JsonAnswer
-from irimi_store.assembly import assemble_call, assemble_run, summarise_root
-from irimi_store.page_requests import read_page_request
-from irimi_store.pages import Page
-from irimi_store.reader_documents import (
+from irimi_server.answers import JsonAnswer
+from irimi_server.assembly import assemble_call, assemble_run, summarise_root
+from irimi_server.page_requests import read_page_request
+from irimi_server.pages import Page
+from irimi_server.reader_documents import (
     CALL_PATH,
     READER_API_VERSION,
     RUN_PATH,
@@ -18,7 +18,7 @@ from irimi_store.reader_documents import (
     write_run,
     write_run_page,
 )
-from irimi_store.storage import DEFAULT_PROJECT, NotHeldError, RootSet, StorageEngine
+from irimi_server.storage import DEFAULT_PROJECT, NotHeldError, RootSet, StorageEngine
 
 ACCEPTED_READER_API_VERSIONS = (READER_API_VERSION,)
 DEFAULT_LIST_PAGE_LIMIT = 50

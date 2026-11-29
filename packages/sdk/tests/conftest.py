@@ -19,7 +19,7 @@ RELEASE_PATH = "/release-answers"
 RUN_EVENTS_PATTERN = re.compile(RUN_EVENTS_PATH.format(trace_id="(?P<trace_id>[^/]+)"))
 
 
-class FakeStore:
+class FakeServer:
     def __init__(self) -> None:
         self.batches: list[dict[str, Any]] = []
         self.paths: list[str] = []
@@ -69,22 +69,22 @@ class FakeStore:
         self._server.server_close()
 
     def _build_handler(self) -> type[BaseHTTPRequestHandler]:
-        store = self
+        server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 length = int(self.headers["Content-Length"])
                 if self.path == RELEASE_PATH:
-                    store._answers_released.set()
+                    server._answers_released.set()
                     self._answer(b"")
                     return
-                store.paths.append(self.path)
-                store.batches.append(json.loads(self.rfile.read(length)))
-                store._answers_released.wait()
-                self._answer(store.answer)
+                server.paths.append(self.path)
+                server.batches.append(json.loads(self.rfile.read(length)))
+                server._answers_released.wait()
+                self._answer(server.answer)
 
             def do_GET(self) -> None:
-                status, document = store._read_run_page(self.path)
+                status, document = server._read_run_page(self.path)
                 self._answer(json.dumps(document).encode(), status)
 
             def _answer(self, content: bytes, status: int = 200) -> None:
@@ -235,27 +235,27 @@ def unused_url() -> str:
 
 
 @pytest.fixture
-def fake_store() -> Iterator[FakeStore]:
-    store = FakeStore()
-    yield store
-    store.close()
+def fake_server() -> Iterator[FakeServer]:
+    server = FakeServer()
+    yield server
+    server.close()
 
 
 @pytest.fixture(scope="session")
-def recording_store() -> Iterator[FakeStore]:
-    store = FakeStore()
-    irimi.init(store_url=store.url, version="2026.11.3", environment="test")
-    yield store
-    store.close()
+def recording_server() -> Iterator[FakeServer]:
+    server = FakeServer()
+    irimi.init(server_url=server.url, version="2026.11.3", environment="test")
+    yield server
+    server.close()
 
 
 @pytest.fixture
-def recorded_events(recording_store: FakeStore) -> Callable[[], list[dict[str, Any]]]:
+def recorded_events(recording_server: FakeServer) -> Callable[[], list[dict[str, Any]]]:
     irimi.flush()
-    recording_store.take_events()
+    recording_server.take_events()
 
     def flush_and_take_events() -> list[dict[str, Any]]:
         assert irimi.flush(timeout=5.0)
-        return recording_store.take_events()
+        return recording_server.take_events()
 
     return flush_and_take_events

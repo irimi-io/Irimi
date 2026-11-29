@@ -7,7 +7,7 @@ from typing import TypeVar
 from irimi._wire import JsonValue
 from irimi._wire.field_names import ENVIRONMENT, FLAGS, MODE, NEXT_CURSOR, STATUS
 
-from irimi_store.pages import Page
+from irimi_server.pages import Page
 
 Optional = TypeVar("Optional", str, int)
 

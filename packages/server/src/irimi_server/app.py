@@ -17,17 +17,17 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.routing import Route
 
-from irimi_store.answers import JsonAnswer
-from irimi_store.assembly import RunTooDeepError
-from irimi_store.page_requests import (
+from irimi_server.answers import JsonAnswer
+from irimi_server.assembly import RunTooDeepError
+from irimi_server.page_requests import (
     InvalidPageRequestError,
     PageRequest,
     read_page_request,
 )
-from irimi_store.pages import InvalidCursorError, Page
-from irimi_store.reader_documents import write_refusal
-from irimi_store.reader_routes import create_reader_routes
-from irimi_store.storage import DEFAULT_PROJECT, NotHeldError, StorageEngine
+from irimi_server.pages import InvalidCursorError, Page
+from irimi_server.reader_documents import write_refusal
+from irimi_server.reader_routes import create_reader_routes
+from irimi_server.storage import DEFAULT_PROJECT, NotHeldError, StorageEngine
 
 ACCEPTED_VERSIONS = (WIRE_VERSION,)
 DEFAULT_EVENT_PAGE_LIMIT = 500
