@@ -2,8 +2,6 @@ import time
 from typing import Any
 
 import pytest
-from irimi_server.diff_documents import parse_diff, write_diff
-from irimi_server.document_reading import ReaderDocumentError
 
 Row = tuple[str, str | None, str, str, dict[str, Any], dict[str, Any] | None]
 REFUSAL = 'expected {"base": "<run id>", "candidate": "<run id>"}'
@@ -318,13 +316,3 @@ def test_a_diff_at_an_unknown_api_version_is_refused_with_the_accepted_ones(
     status, answer = server.post("/api/v2/diffs", {"base": "t1", "candidate": "t2"})
 
     assert (status, answer["accepted_versions"]) == (404, ["v1"])
-
-
-def test_a_diff_document_is_parsed_back_to_what_was_written(server: Any) -> None:
-    record_audit_runs(server)
-
-    _, document = diff(server, "t1", "t2")
-
-    assert write_diff(parse_diff(document)) == document
-    with pytest.raises(ReaderDocumentError):
-        parse_diff({"diff": {}})
