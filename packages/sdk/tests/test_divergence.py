@@ -2,9 +2,10 @@ from dataclasses import replace
 
 import pytest
 from irimi._divergence import DivergenceFlagging
-from irimi._recorded_calls import CallRole, RecordedCall, RecordedOutput, RecordedResponse
+from irimi._recorded_calls import RecordedCall, RecordedOutput, RecordedResponse
 from irimi._replay_decisions import CandidateCall, Decides, Decision, ReplayDecider
 from irimi._wire import JsonValue
+from irimi._wire.call_roles import CallRole
 
 SERVED_OUTPUT = RecordedOutput(1)
 READ_AND_WRITE_ROLES = pytest.mark.parametrize(

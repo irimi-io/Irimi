@@ -69,6 +69,11 @@ RECORDED_VALUE_UNSERVABLE: Flag = "recorded_value_unservable"
 CAUGHT_BY_PROXY: Flag = "caught_by_proxy"
 AFTER_DIVERGENCE: Flag = "after_divergence"
 
+BodyEncoding = Literal["text", "base64"]
+
+TEXT: BodyEncoding = "text"
+BASE64: BodyEncoding = "base64"
+
 
 def write_flags(*flags: Flag) -> list[JsonValue]:
     return list(flags)

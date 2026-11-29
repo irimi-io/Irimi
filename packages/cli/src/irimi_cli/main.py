@@ -10,14 +10,9 @@ from typing import Any, TypeVar
 
 from irimi._sdk import SERVER_URL_VARIABLE
 from irimi_server.diff_documents import BASE, CANDIDATE, DIFFS_PATH, parse_diff
+from irimi_server.document_reading import ReaderDocumentError
 from irimi_server.local_server import LocalServerError, serve_local_server
-from irimi_server.reader_documents import (
-    RUN_PATH,
-    RUNS_PATH,
-    ReaderDocumentError,
-    parse_run,
-    parse_run_page,
-)
+from irimi_server.reader_documents import RUN_PATH, RUNS_PATH, parse_run, parse_run_page
 
 from irimi_cli.printing import print_diff, print_run_list, print_run_tree
 from irimi_cli.replay_command import replay_run

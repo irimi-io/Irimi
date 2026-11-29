@@ -16,10 +16,11 @@ from irimi._outbound_calls import (
     find_address,
     identify_call,
 )
-from irimi._recorded_calls import GENERIC_FAKE_RESPONSE, RecordedResponse, classify_call, key_call
+from irimi._recorded_calls import GENERIC_FAKE_RESPONSE, RecordedResponse, key_call
 from irimi._recording import ActiveCall, Payload, Recorder
 from irimi._replay_decisions import FAKED_UNDESCRIBED_CALL, CandidateCall, Decides, Decision
 from irimi._wire import Flag
+from irimi._wire.call_roles import classify_call
 
 UNDESCRIBED_CALL_NAME = "undescribed call"
 

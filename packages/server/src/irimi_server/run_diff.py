@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
-from irimi._recorded_calls import classify_call
 from irimi._wire import JsonValue
+from irimi._wire.call_roles import classify_call, is_write_role
 from irimi._wire.field_names import (
     BODY,
     DATA,
@@ -13,34 +13,37 @@ from irimi._wire.field_names import (
     REQUEST,
     RESPONSE,
     STATUS,
+    TEXT,
 )
 
 from irimi_server.diff_documents import (
     MARKS,
     CallReference,
+    ChangeEntry,
     Diff,
+    Mark,
     Pairing,
     RunReference,
     Verdict,
 )
 from irimi_server.json_diff import Change, JsonPath, diff_json
 from irimi_server.reader_documents import Node, RunTree
-from irimi_server.run_pairing import PAIRING_VERSION, CallPair, pair_calls
+from irimi_server.run_pairing import CallPair, pair_calls
 from irimi_server.strict_json import load_strict_json
 
+DIFF_VERSION = 1
 COMPARED_FIELDS = (INPUT, OUTPUT, ERROR, REQUEST, RESPONSE)
 IGNORED_PATHS: tuple[JsonPath, ...] = ((REQUEST, HEADERS), (RESPONSE, HEADERS))
 FIELDS_WITH_A_BODY = frozenset({REQUEST, RESPONSE})
 OUTPUT_FIELDS = (OUTPUT, ERROR, STATUS)
-WRITE_ROLES = frozenset({"write_function", "http_write"})
-TEXT_ENCODING = "text"
+SAME: Mark = "same"
 
 
 def build_diff(base: RunTree, candidate: RunTree) -> Diff:
     pairs = pair_calls(base, candidate)
     pairings = tuple(_build_pairing(pair) for pair in pairs)
     return Diff(
-        pairing_version=PAIRING_VERSION,
+        diff_version=DIFF_VERSION,
         base=_refer_to_run(base),
         candidate=_refer_to_run(candidate),
         verdict=_judge(pairs[0], pairings),
@@ -64,7 +67,17 @@ def _build_pairing(pair: CallPair) -> Pairing:
         is_write=_is_write(pair.base) or _is_write(pair.candidate),
         base=_refer_to_call(pair.base),
         candidate=_refer_to_call(pair.candidate),
-        changes=changes,
+        changes=tuple(_enter_change(change) for change in changes),
+    )
+
+
+def _enter_change(change: Change) -> ChangeEntry:
+    return ChangeEntry(
+        kind=change.kind,
+        base_path=change.base_path,
+        candidate_path=change.candidate_path,
+        base=change.base,
+        candidate=change.candidate,
     )
 
 
@@ -91,7 +104,7 @@ def _parse_json_body(message: JsonValue) -> JsonValue:
     if not isinstance(message, dict) or not isinstance(body, dict):
         return message
     data = body.get(DATA)
-    if body.get(ENCODING) != TEXT_ENCODING or not isinstance(data, str):
+    if body.get(ENCODING) != TEXT or not isinstance(data, str):
         return message
     parsed = _parse_json_text(data)
     if parsed is None:
@@ -115,18 +128,18 @@ def _is_ignored(change: Change) -> bool:
     )
 
 
-def _mark(pair: CallPair, changes: tuple[Change, ...]) -> str:
+def _mark(pair: CallPair, changes: tuple[Change, ...]) -> Mark:
     if pair.candidate is None:
         return "missing"
     if pair.base is None:
         return "new"
-    return "changed" if changes else "same"
+    return "changed" if changes else SAME
 
 
 def _is_write(node: Node | None) -> bool:
     if node is None or node.kind is None:
         return False
-    return classify_call(node.kind, node.fields) in WRITE_ROLES
+    return is_write_role(classify_call(node.kind, node.fields))
 
 
 def _refer_to_call(node: Node | None) -> CallReference | None:
@@ -147,12 +160,12 @@ def _judge(root_pair: CallPair, pairings: Sequence[Pairing]) -> Verdict:
         is_same_output=(
             not _has_change_under(root_changes, OUTPUT_FIELDS) if _have_ended(root_pair) else None
         ),
-        is_same_writes=all(pairing.mark == "same" for pairing in pairings if pairing.is_write),
+        is_same_writes=all(pairing.mark == SAME for pairing in pairings if pairing.is_write),
         counts={mark: sum(pairing.mark == mark for pairing in pairings) for mark in MARKS},
     )
 
 
-def _has_change_under(changes: Sequence[Change], fields: Sequence[str]) -> bool:
+def _has_change_under(changes: Sequence[ChangeEntry], fields: Sequence[str]) -> bool:
     return any(
         path is not None and path[0] in fields
         for change in changes

@@ -41,44 +41,20 @@ CONDITION_CASES = [
 ]
 
 
-def start(
-    trace: str, span: str, name: str, time: int, parent: str | None = None, **fields: Any
-) -> dict[str, Any]:
-    return {
-        "id": f"{trace}-{span}-start",
-        "type": "start",
-        "trace_id": trace,
-        "span_id": span,
-        "time_unix_nano": str(time),
-        "parent_span_id": parent,
-        "kind": "workflow",
-        "name": name,
-        "seq": 0,
-        **fields,
-    }
-
-
-def end(trace: str, span: str, time: int, **fields: Any) -> dict[str, Any]:
-    return {
-        "id": f"{trace}-{span}-end",
-        "type": "end",
-        "trace_id": trace,
-        "span_id": span,
-        "time_unix_nano": str(time),
-        **fields,
-    }
-
-
-def test_runs_are_listed_newest_arrival_first_apart_from_unattached_calls(server: Any) -> None:
+def test_runs_are_listed_newest_arrival_first_apart_from_unattached_calls(
+    server: Any, start_event: Any, end_event: Any
+) -> None:
     server.post(
         "/v1/events",
         {
             "events": [
-                start("t1", "s1", "older", 500, environment="production", mode="normal", input=[1]),
-                end("t1", "s1", 550, status="ok", events_produced=2, output="big"),
-                start("t2", "s1", "newer", 200),
-                start("t2", "s2", "step", 210, parent="s1"),
-                start("t3", "s1", "loose_call", 300, kind="function", flags=["unattached"]),
+                start_event(
+                    "t1", "s1", "older", 500, environment="production", mode="normal", input=[1]
+                ),
+                end_event("t1", "s1", 550, status="ok", events_produced=2, output="big"),
+                start_event("t2", "s1", "newer", 200),
+                start_event("t2", "s2", "step", 210, parent="s1"),
+                start_event("t3", "s1", "loose_call", 300, kind="function", flags=["unattached"]),
             ]
         },
     )
@@ -111,13 +87,15 @@ def test_a_listed_run_states_its_conditions(
     root_end_fields: dict[str, Any],
     start_fields: dict[str, Any],
     conditions: list[str],
+    start_event: Any,
+    end_event: Any,
 ) -> None:
     server.post(
         "/v1/events",
         {
             "events": [
-                start("t1", "s1", "run", 100, **start_fields),
-                end("t1", "s1", 150, **root_end_fields),
+                start_event("t1", "s1", "run", 100, **start_fields),
+                end_event("t1", "s1", 150, **root_end_fields),
             ]
         },
     )
@@ -125,10 +103,12 @@ def test_a_listed_run_states_its_conditions(
     assert server.get("/api/v1/runs")[1]["runs"][0]["conditions"] == conditions
 
 
-def test_run_pages_hold_while_runs_arrive(server: Any) -> None:
-    server.post("/v1/events", {"events": [start(f"t{n}", "s1", "run", n * 100) for n in (1, 2, 3)]})
+def test_run_pages_hold_while_runs_arrive(server: Any, start_event: Any) -> None:
+    server.post(
+        "/v1/events", {"events": [start_event(f"t{n}", "s1", "run", n * 100) for n in (1, 2, 3)]}
+    )
     _, first = server.get("/api/v1/runs?limit=2")
-    server.post("/v1/events", {"events": [start("t4", "s1", "run", 400)]})
+    server.post("/v1/events", {"events": [start_event("t4", "s1", "run", 400)]})
     _, second = server.get(f"/api/v1/runs?limit=2&cursor={first['next_cursor']}")
 
     assert [run["id"] for run in first["runs"]] == ["t3", "t2"]
@@ -151,9 +131,11 @@ def test_a_list_page_request_the_server_cannot_read_is_refused(server: Any, quer
     assert (status, bool(answer["error"])) == (400, True)
 
 
-def test_a_root_span_started_twice_is_listed_once_as_the_tree_shows_it(server: Any) -> None:
-    retried_start = {**start("t1", "s1", "run", 10, flags=["not_replayable"]), "id": "retry"}
-    server.post("/v1/events", {"events": [start("t1", "s1", "run", 50), retried_start]})
+def test_a_root_span_started_twice_is_listed_once_as_the_tree_shows_it(
+    server: Any, start_event: Any
+) -> None:
+    retried_start = {**start_event("t1", "s1", "run", 10, flags=["not_replayable"]), "id": "retry"}
+    server.post("/v1/events", {"events": [start_event("t1", "s1", "run", 50), retried_start]})
 
     listed = server.get("/api/v1/runs")[1]["runs"]
     tree = server.get("/api/v1/runs/t1")[1]["run"]
@@ -162,10 +144,17 @@ def test_a_root_span_started_twice_is_listed_once_as_the_tree_shows_it(server: A
     assert listed[0]["conditions"] == tree["conditions"] == ["unfinished"]
 
 
-def test_a_run_with_two_roots_is_listed_once_from_the_root_the_tree_shows(server: Any) -> None:
+def test_a_run_with_two_roots_is_listed_once_from_the_root_the_tree_shows(
+    server: Any, start_event: Any
+) -> None:
     server.post(
         "/v1/events",
-        {"events": [start("t1", "s2", "second", 100, seq=1), start("t1", "s1", "first", 110)]},
+        {
+            "events": [
+                start_event("t1", "s2", "second", 100, seq=1),
+                start_event("t1", "s1", "first", 110),
+            ]
+        },
     )
 
     listed = server.get("/api/v1/runs")[1]["runs"]

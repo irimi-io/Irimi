@@ -49,10 +49,13 @@ def describe_body(
 
 def _encode(content: bytes, is_cut: bool) -> dict[str, JsonValue]:
     try:
-        return {field_names.ENCODING: "text", field_names.DATA: _decode_text(content, is_cut)}
+        return {
+            field_names.ENCODING: field_names.TEXT,
+            field_names.DATA: _decode_text(content, is_cut),
+        }
     except UnicodeDecodeError:
         return {
-            field_names.ENCODING: "base64",
+            field_names.ENCODING: field_names.BASE64,
             field_names.DATA: base64.b64encode(content).decode("ascii"),
         }
 
