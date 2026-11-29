@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 from irimi._recorded_calls import (
-    CallRole,
     NotReplayableError,
     RecordedCall,
     RecordedOutput,
@@ -20,6 +19,7 @@ from irimi._replay_decisions import (
     ReplayDecider,
 )
 from irimi._wire import Event, JsonValue, parse_event
+from irimi._wire.call_roles import CallRole
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

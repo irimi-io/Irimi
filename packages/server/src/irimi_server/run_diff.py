@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
-from irimi._recorded_calls import classify_call
 from irimi._wire import JsonValue
+from irimi._wire.call_roles import classify_call, is_write_role
 from irimi._wire.field_names import (
     BODY,
     DATA,
@@ -32,7 +32,6 @@ COMPARED_FIELDS = (INPUT, OUTPUT, ERROR, REQUEST, RESPONSE)
 IGNORED_PATHS: tuple[JsonPath, ...] = ((REQUEST, HEADERS), (RESPONSE, HEADERS))
 FIELDS_WITH_A_BODY = frozenset({REQUEST, RESPONSE})
 OUTPUT_FIELDS = (OUTPUT, ERROR, STATUS)
-WRITE_ROLES = frozenset({"write_function", "http_write"})
 TEXT_ENCODING = "text"
 
 
@@ -126,7 +125,7 @@ def _mark(pair: CallPair, changes: tuple[Change, ...]) -> str:
 def _is_write(node: Node | None) -> bool:
     if node is None or node.kind is None:
         return False
-    return classify_call(node.kind, node.fields) in WRITE_ROLES
+    return is_write_role(classify_call(node.kind, node.fields))
 
 
 def _refer_to_call(node: Node | None) -> CallReference | None:

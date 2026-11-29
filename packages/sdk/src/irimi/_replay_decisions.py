@@ -5,13 +5,12 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Literal, Protocol
 
-from irimi._recorded_calls import CallRole, RecordedCall
+from irimi._recorded_calls import RecordedCall
 from irimi._wire import Flag, JsonValue, field_names
+from irimi._wire.call_roles import CallRole, is_write_role
 
 MatchRule = Literal["same request", "same name, same position", "same kind and name"]
 Answer = Literal["live", "recorded", "faked"]
-
-WRITE_ROLES = frozenset({"http_write", "write_function"})
 
 
 @dataclass(frozen=True)
@@ -37,7 +36,7 @@ class Decides(Protocol):
 
 
 def choose_undescribed_decision(role: CallRole) -> Decision:
-    answer: Answer = "faked" if role in WRITE_ROLES else "live"
+    answer: Answer = "faked" if is_write_role(role) else "live"
     return Decision(role, answer, None, None, False, (field_names.UNDESCRIBED_CALL,))
 
 
@@ -68,7 +67,7 @@ class ReplayDecider:
         exact = self._find_exact(call)
         if exact is not None:
             return _serve_exact(call, exact)
-        if call.role in WRITE_ROLES:
+        if is_write_role(call.role):
             return self._choose_for_new_write(call)
         if call.role == "llm":
             return self._choose_live_by_name(call)
@@ -115,7 +114,7 @@ class ReplayDecider:
 def _serve_exact(call: CandidateCall, exact: RecordedCall) -> Decision:
     if exact.result is not None:
         return Decision(call.role, "recorded", exact, "same request", False, ())
-    answer: Answer = "faked" if call.role in WRITE_ROLES else "live"
+    answer: Answer = "faked" if is_write_role(call.role) else "live"
     return Decision(
         call.role, answer, exact, "same request", False, (field_names.RECORDED_VALUE_UNSERVABLE,)
     )

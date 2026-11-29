@@ -4,15 +4,11 @@ import base64
 import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from irimi._wire import EndEvent, Event, JsonValue, StartEvent, field_names
+from irimi._wire.call_roles import CallRole, classify_call
 from irimi._wire.markers import LITERAL, RESERVED_KEY, unescape_reserved_keys
 
-CallRole = Literal["plain", "write_function", "read_function", "llm", "http_read", "http_write"]
-
-READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-FUNCTION_KINDS = frozenset({"function", "workflow"})
 REQUEST_ROLES = frozenset({"llm", "http_read", "http_write"})
 UNSERVABLE_RESPONSE_FLAGS = frozenset(
     {field_names.RESPONSE_BODY_TRUNCATED, field_names.RESPONSE_BODY_INCOMPLETE}
@@ -56,20 +52,6 @@ class RecordedRun:
 
 class NotReplayableError(Exception):
     pass
-
-
-def classify_call(kind: str, start_fields: Mapping[str, JsonValue]) -> CallRole:
-    if kind == "llm":
-        return "llm"
-    if kind == "http":
-        method = _read_object(start_fields, field_names.REQUEST).get(field_names.METHOD)
-        return "http_read" if method in READ_METHODS else "http_write"
-    if kind in FUNCTION_KINDS:
-        if start_fields.get(field_names.WRITE) is True:
-            return "write_function"
-        if start_fields.get(field_names.READ) is True:
-            return "read_function"
-    return "plain"
 
 
 def key_call(role: CallRole, start_fields: Mapping[str, JsonValue]) -> JsonValue:
