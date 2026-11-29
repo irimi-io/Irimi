@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import get_args
 
 from irimi._wire import JsonValue
 
@@ -14,7 +13,7 @@ from irimi_server.document_reading import (
     read_optional,
     read_string,
 )
-from irimi_server.json_diff import Change, ChangeKind, JsonPath
+from irimi_server.json_diff import JsonPath
 from irimi_server.reader_documents import (
     CONDITIONS,
     KIND,
@@ -44,7 +43,6 @@ IS_WRITE = "is_write"
 CHANGES = "changes"
 BASE_PATH = "base_path"
 CANDIDATE_PATH = "candidate_path"
-CHANGE_KINDS: tuple[ChangeKind, ...] = get_args(ChangeKind)
 
 
 @dataclass(frozen=True)
@@ -63,13 +61,22 @@ class CallReference:
 
 
 @dataclass(frozen=True)
+class ChangeEntry:
+    kind: str
+    base_path: JsonPath | None
+    candidate_path: JsonPath | None
+    base: JsonValue
+    candidate: JsonValue
+
+
+@dataclass(frozen=True)
 class Pairing:
     mark: str
     rule: str | None
     is_write: bool
     base: CallReference | None
     candidate: CallReference | None
-    changes: tuple[Change, ...]
+    changes: tuple[ChangeEntry, ...]
 
 
 @dataclass(frozen=True)
@@ -153,7 +160,7 @@ def _write_call_reference(call: CallReference | None) -> JsonValue:
     }
 
 
-def _write_change(change: Change) -> dict[str, JsonValue]:
+def _write_change(change: ChangeEntry) -> dict[str, JsonValue]:
     return {
         KIND: change.kind,
         BASE_PATH: _write_path(change.base_path),
@@ -218,23 +225,15 @@ def _parse_call_reference(document: JsonValue, place: str) -> CallReference | No
     )
 
 
-def _parse_change(document: JsonValue, place: str) -> Change:
+def _parse_change(document: JsonValue, place: str) -> ChangeEntry:
     change = read_object(document, place)
-    return Change(
-        kind=_read_change_kind(change, place),
+    return ChangeEntry(
+        kind=read_string(change, KIND, place),
         base_path=_parse_path(change.get(BASE_PATH), f"{place}.{BASE_PATH}"),
         candidate_path=_parse_path(change.get(CANDIDATE_PATH), f"{place}.{CANDIDATE_PATH}"),
         base=change.get(BASE),
         candidate=change.get(CANDIDATE),
     )
-
-
-def _read_change_kind(change: dict[str, JsonValue], place: str) -> ChangeKind:
-    kind = change.get(KIND)
-    for known in CHANGE_KINDS:
-        if kind == known:
-            return known
-    raise ReaderDocumentError(f"{place}.{KIND}: expected one of {', '.join(CHANGE_KINDS)}")
 
 
 def _parse_path(document: JsonValue, place: str) -> JsonPath | None:

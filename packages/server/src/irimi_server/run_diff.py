@@ -19,6 +19,7 @@ from irimi._wire.field_names import (
 from irimi_server.diff_documents import (
     MARKS,
     CallReference,
+    ChangeEntry,
     Diff,
     Pairing,
     RunReference,
@@ -63,7 +64,17 @@ def _build_pairing(pair: CallPair) -> Pairing:
         is_write=_is_write(pair.base) or _is_write(pair.candidate),
         base=_refer_to_call(pair.base),
         candidate=_refer_to_call(pair.candidate),
-        changes=changes,
+        changes=tuple(_enter_change(change) for change in changes),
+    )
+
+
+def _enter_change(change: Change) -> ChangeEntry:
+    return ChangeEntry(
+        kind=change.kind,
+        base_path=change.base_path,
+        candidate_path=change.candidate_path,
+        base=change.base,
+        candidate=change.candidate,
     )
 
 
@@ -151,7 +162,7 @@ def _judge(root_pair: CallPair, pairings: Sequence[Pairing]) -> Verdict:
     )
 
 
-def _has_change_under(changes: Sequence[Change], fields: Sequence[str]) -> bool:
+def _has_change_under(changes: Sequence[ChangeEntry], fields: Sequence[str]) -> bool:
     return any(
         path is not None and path[0] in fields
         for change in changes
