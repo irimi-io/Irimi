@@ -3,9 +3,10 @@ from __future__ import annotations
 from dataclasses import replace
 from threading import Lock
 
-from irimi._recorded_calls import CallRole, RecordedCall
-from irimi._replay_decisions import WRITE_ROLES, CandidateCall, Decides, Decision
+from irimi._recorded_calls import RecordedCall
+from irimi._replay_decisions import CandidateCall, Decides, Decision
 from irimi._wire import field_names
+from irimi._wire.call_roles import CallRole, is_write_role
 
 READ_ROLES = frozenset({"http_read", "read_function"})
 
@@ -14,7 +15,7 @@ class DivergenceFlagging:
     def __init__(self, decider: Decides, calls: tuple[RecordedCall, ...]) -> None:
         self._decider = decider
         self._unmade_write_positions = {
-            call.span_id: call.seq for call in calls if call.role in WRITE_ROLES
+            call.span_id: call.seq for call in calls if is_write_role(call.role)
         }
         self._has_diverged = False
         self._lock = Lock()
@@ -35,7 +36,7 @@ class DivergenceFlagging:
     def _watch(self, decision: Decision) -> None:
         if decision.answer == "recorded" and decision.matched is not None:
             self._forget_inner_writes(decision.matched)
-        if decision.role in WRITE_ROLES:
+        if is_write_role(decision.role):
             self._watch_write(decision)
         elif _is_served_read(decision) and decision.matched is not None:
             self._watch_served_read(decision.matched)

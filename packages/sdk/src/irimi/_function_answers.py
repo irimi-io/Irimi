@@ -5,15 +5,15 @@ from dataclasses import dataclass, replace
 
 from irimi._labeled_calls import CallLabel
 from irimi._rebuilding import RebuildError, rebuild
-from irimi._recorded_calls import CallRole, RecordedOutput, classify_call, key_call
+from irimi._recorded_calls import RecordedOutput, key_call
 from irimi._replay_decisions import (
-    WRITE_ROLES,
     CandidateCall,
     Decides,
     Decision,
     choose_undescribed_decision,
 )
 from irimi._wire import JsonValue, field_names
+from irimi._wire.call_roles import CallRole, classify_call, is_write_role
 
 
 @dataclass(frozen=True)
@@ -78,7 +78,7 @@ def _read_recorded_value(decision: Decision) -> JsonValue:
 def _mark_unservable(decision: Decision) -> Decision:
     return replace(
         decision,
-        answer="faked" if decision.role in WRITE_ROLES else "live",
+        answer="faked" if is_write_role(decision.role) else "live",
         flags=(*decision.flags, field_names.RECORDED_VALUE_UNSERVABLE),
     )
 

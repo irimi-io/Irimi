@@ -2,14 +2,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TypeVar
 
 from irimi._wire import JsonValue
 from irimi._wire.field_names import ENVIRONMENT, FLAGS, MODE, NEXT_CURSOR, STATUS
 
+from irimi_server.document_reading import (
+    ReaderDocumentError,
+    read_conditions,
+    read_list,
+    read_object,
+    read_optional,
+    read_string,
+    read_time,
+)
 from irimi_server.pages import Page
-
-Optional = TypeVar("Optional", str, int)
 
 READER_API_VERSION = "v1"
 RUNS_PATH = f"/api/{READER_API_VERSION}/runs"
@@ -52,10 +58,6 @@ NODE_KEYS = frozenset(
         EVENTS,
     }
 )
-
-
-class ReaderDocumentError(ValueError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -115,13 +117,11 @@ def write_run(run: RunTree) -> dict[str, JsonValue]:
 
 
 def parse_run(document: JsonValue) -> RunTree:
-    run = document.get(RUN) if isinstance(document, dict) else None
-    if not isinstance(run, dict):
-        raise ReaderDocumentError(f"{RUN}: expected an object")
+    run = read_object(document.get(RUN) if isinstance(document, dict) else None, RUN)
     root = run.get(ROOT)
     return RunTree(
         id=read_string(run, ID, RUN),
-        conditions=tuple(str(condition) for condition in read_list(run, CONDITIONS, RUN)),
+        conditions=read_conditions(run, CONDITIONS, RUN),
         root=None if root is None else _parse_node(root, f"{RUN}.{ROOT}"),
         detached=_parse_nodes(run, DETACHED, RUN),
     )
@@ -138,10 +138,9 @@ def write_run_page(page: Page[RunSummary]) -> dict[str, JsonValue]:
 
 
 def parse_run_page(document: JsonValue) -> Page[RunSummary]:
-    if not isinstance(document, dict):
-        raise ReaderDocumentError("run page: expected an object")
-    runs = document.get(RUNS)
-    next_cursor = document.get(NEXT_CURSOR)
+    page = read_object(document, "run page")
+    runs = page.get(RUNS)
+    next_cursor = page.get(NEXT_CURSOR)
     if not isinstance(runs, list):
         raise ReaderDocumentError(f"run page.{RUNS}: expected a list")
     if not isinstance(next_cursor, str | None):
@@ -154,29 +153,6 @@ def parse_run_page(document: JsonValue) -> Page[RunSummary]:
 
 def write_time(time_unix_nano: int | None) -> str | None:
     return None if time_unix_nano is None else str(time_unix_nano)
-
-
-def read_time(document: dict[str, JsonValue], name: str, place: str) -> int | None:
-    value = document.get(name)
-    if value is None:
-        return None
-    if not isinstance(value, str) or not (value.isascii() and value.isdigit()):
-        raise ReaderDocumentError(f"{place}.{name}: expected a string of digits or null")
-    return int(value)
-
-
-def read_string(document: dict[str, JsonValue], name: str, place: str) -> str:
-    value = document.get(name)
-    if not isinstance(value, str):
-        raise ReaderDocumentError(f"{place}.{name}: expected a string")
-    return value
-
-
-def read_list(document: dict[str, JsonValue], name: str, place: str) -> list[JsonValue]:
-    value = document.get(name)
-    if not isinstance(value, list):
-        raise ReaderDocumentError(f"{place}.{name}: expected a list")
-    return value
 
 
 def _write_run_summary(summary: RunSummary) -> dict[str, JsonValue]:
@@ -203,24 +179,23 @@ def _add_other_fields(
 
 
 def _parse_run_summary(document: JsonValue, place: str) -> RunSummary:
-    if not isinstance(document, dict):
-        raise ReaderDocumentError(f"{place}: expected an object")
-    start_time = read_time(document, START_TIME, place)
+    summary = read_object(document, place)
+    start_time = read_time(summary, START_TIME, place)
     if start_time is None:
         raise ReaderDocumentError(f"{place}.{START_TIME}: expected a string of digits")
     return RunSummary(
-        id=read_string(document, ID, place),
-        span_id=read_string(document, SPAN_ID, place),
-        kind=read_string(document, KIND, place),
-        name=read_string(document, NAME, place),
+        id=read_string(summary, ID, place),
+        span_id=read_string(summary, SPAN_ID, place),
+        kind=read_string(summary, KIND, place),
+        name=read_string(summary, NAME, place),
         start_time_unix_nano=start_time,
-        end_time_unix_nano=read_time(document, END_TIME, place),
-        status=document.get(STATUS),
-        flags=tuple(read_list(document, FLAGS, place)),
-        environment=document.get(ENVIRONMENT),
-        mode=document.get(MODE),
-        conditions=tuple(str(condition) for condition in read_list(document, CONDITIONS, place)),
-        fields={name: value for name, value in document.items() if name not in RUN_SUMMARY_KEYS},
+        end_time_unix_nano=read_time(summary, END_TIME, place),
+        status=summary.get(STATUS),
+        flags=tuple(read_list(summary, FLAGS, place)),
+        environment=summary.get(ENVIRONMENT),
+        mode=summary.get(MODE),
+        conditions=read_conditions(summary, CONDITIONS, place),
+        fields={name: value for name, value in summary.items() if name not in RUN_SUMMARY_KEYS},
     )
 
 
@@ -244,33 +219,23 @@ def _write_core(node: Node) -> dict[str, JsonValue]:
 
 
 def _parse_node(document: JsonValue, place: str) -> Node:
-    if not isinstance(document, dict):
-        raise ReaderDocumentError(f"{place}: expected an object")
+    node = read_object(document, place)
     return Node(
-        span_id=read_string(document, SPAN_ID, place),
-        parent_span_id=_read_optional(document, PARENT_SPAN_ID, place, str),
-        kind=_read_optional(document, KIND, place, str),
-        name=_read_optional(document, NAME, place, str),
-        seq=_read_optional(document, SEQ, place, int),
-        start_time_unix_nano=read_time(document, START_TIME, place),
-        end_time_unix_nano=read_time(document, END_TIME, place),
-        status=document.get(STATUS),
-        flags=tuple(read_list(document, FLAGS, place)),
-        fields={name: value for name, value in document.items() if name not in NODE_KEYS},
+        span_id=read_string(node, SPAN_ID, place),
+        parent_span_id=read_optional(node, PARENT_SPAN_ID, place, str),
+        kind=read_optional(node, KIND, place, str),
+        name=read_optional(node, NAME, place, str),
+        seq=read_optional(node, SEQ, place, int),
+        start_time_unix_nano=read_time(node, START_TIME, place),
+        end_time_unix_nano=read_time(node, END_TIME, place),
+        status=node.get(STATUS),
+        flags=tuple(read_list(node, FLAGS, place)),
+        fields={name: value for name, value in node.items() if name not in NODE_KEYS},
         events=(),
-        children=_parse_nodes(document, CHILDREN, place),
+        children=_parse_nodes(node, CHILDREN, place),
     )
 
 
 def _parse_nodes(document: dict[str, JsonValue], name: str, place: str) -> tuple[Node, ...]:
     nodes = read_list(document, name, place)
     return tuple(_parse_node(node, f"{place}.{name}[{index}]") for index, node in enumerate(nodes))
-
-
-def _read_optional(
-    document: dict[str, JsonValue], name: str, place: str, expected: type[Optional]
-) -> Optional | None:
-    value = document.get(name)
-    if value is None or (isinstance(value, expected) and not isinstance(value, bool)):
-        return value
-    raise ReaderDocumentError(f"{place}.{name}: expected {expected.__name__} or null")
