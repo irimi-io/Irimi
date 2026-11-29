@@ -1,4 +1,4 @@
-import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -12,39 +12,18 @@ CHARGE_BODY = {
 }
 
 
-def record_run(server: Any, trace: str, calls: list[Row], span_prefix: str = "s") -> None:
-    events: list[dict[str, Any]] = []
-    for place, (span, parent, kind, name, start_fields, end_fields) in enumerate(calls):
-        span_id = span_prefix + span
-        parent_span_id = None if parent is None else span_prefix + parent
-        events.append(
-            {
-                "id": f"{trace}-{span_id}-start",
-                "type": "start",
-                "trace_id": trace,
-                "span_id": span_id,
-                "time_unix_nano": str(time.time_ns()),
-                "parent_span_id": parent_span_id,
-                "kind": kind,
-                "name": name,
-                "seq": place,
-                **start_fields,
-            }
-        )
-        if end_fields is not None:
-            events.append(
-                {
-                    "id": f"{trace}-{span_id}-end",
-                    "type": "end",
-                    "trace_id": trace,
-                    "span_id": span_id,
-                    "time_unix_nano": str(time.time_ns()),
-                    **end_fields,
-                }
-            )
-    for first in range(0, len(events), 500):
-        status, _ = server.post("/v1/events", {"events": events[first : first + 500]})
-        assert status == 200
+@pytest.fixture
+def record_run(server: Any, record_calls: Any) -> Callable[..., None]:
+    def record(trace: str, rows: list[Row], span_prefix: str = "s") -> None:
+        server.post_events(record_calls(trace, [name_spans(row, span_prefix) for row in rows]))
+
+    return record
+
+
+def name_spans(row: Row, span_prefix: str) -> Row:
+    span, parent, kind, name, start_fields, end_fields = row
+    parent_span = None if parent is None else span_prefix + parent
+    return (span_prefix + span, parent_span, kind, name, start_fields, end_fields)
 
 
 def root_row(output: Any = "Refund issued", is_finished: bool = True) -> Row:
@@ -87,18 +66,18 @@ def ticket_run(trace: str) -> list[Row]:
     return [root_row(), charge_row(trace), refund_row()]
 
 
-def record_audit_runs(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
-    record_run(server, "t2", [root_row(), refund_row(), audit_row()], span_prefix="c")
+def record_audit_runs(record_run: Any) -> None:
+    record_run("t1", ticket_run("t1"))
+    record_run("t2", [root_row(), refund_row(), audit_row()], span_prefix="c")
 
 
 def diff(server: Any, base: str, candidate: str) -> Any:
     return server.post("/api/v1/diffs", {"base": base, "candidate": candidate})
 
 
-def test_a_run_diffed_against_a_copy_of_itself_is_all_same(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
-    record_run(server, "t2", ticket_run("t2"), span_prefix="c")
+def test_a_run_diffed_against_a_copy_of_itself_is_all_same(server: Any, record_run: Any) -> None:
+    record_run("t1", ticket_run("t1"))
+    record_run("t2", ticket_run("t2"), span_prefix="c")
 
     status, answer = diff(server, "t1", "t2")
     document = answer["diff"]
@@ -122,19 +101,18 @@ def test_a_run_diffed_against_a_copy_of_itself_is_all_same(server: Any) -> None:
     }
 
 
-def test_the_same_run_on_both_sides_is_all_same(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
+def test_the_same_run_on_both_sides_is_all_same(server: Any, record_run: Any) -> None:
+    record_run("t1", ticket_run("t1"))
 
     _, answer = diff(server, "t1", "t1")
 
     assert answer["diff"]["verdict"]["counts"]["same"] == 3
 
 
-def test_changed_values_are_reported_where_they_are(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
+def test_changed_values_are_reported_where_they_are(server: Any, record_run: Any) -> None:
+    record_run("t1", ticket_run("t1"))
     changed_body = {**CHARGE_BODY, "data": '{"id": "ch_1", "amount": 4300}'}
     record_run(
-        server,
         "t2",
         [root_row("Refund issued again"), charge_row("t2", changed_body), refund_row("v2")],
         span_prefix="c",
@@ -165,8 +143,10 @@ def test_changed_values_are_reported_where_they_are(server: Any) -> None:
     )
 
 
-def test_a_new_and_a_missing_call_are_marked_and_the_rest_still_pair(server: Any) -> None:
-    record_audit_runs(server)
+def test_a_new_and_a_missing_call_are_marked_and_the_rest_still_pair(
+    server: Any, record_run: Any
+) -> None:
+    record_audit_runs(record_run)
 
     _, answer = diff(server, "t1", "t2")
     pairings = answer["diff"]["pairings"]
@@ -190,8 +170,8 @@ def test_a_new_and_a_missing_call_are_marked_and_the_rest_still_pair(server: Any
     assert answer["diff"]["verdict"]["is_same_writes"] is False
 
 
-def test_swapping_the_sides_swaps_new_and_missing(server: Any) -> None:
-    record_audit_runs(server)
+def test_swapping_the_sides_swaps_new_and_missing(server: Any, record_run: Any) -> None:
+    record_audit_runs(record_run)
 
     _, answer = diff(server, "t2", "t1")
     audit = next(
@@ -204,10 +184,11 @@ def test_swapping_the_sides_swaps_new_and_missing(server: Any) -> None:
     assert audit["mark"] == "missing"
 
 
-def test_a_run_that_has_not_finished_has_no_verdict_on_its_output(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
+def test_a_run_that_has_not_finished_has_no_verdict_on_its_output(
+    server: Any, record_run: Any
+) -> None:
+    record_run("t1", ticket_run("t1"))
     record_run(
-        server,
         "t2",
         [root_row(is_finished=False), charge_row("t2"), refund_row()],
         span_prefix="c",
@@ -238,10 +219,10 @@ def test_a_run_that_has_not_finished_has_no_verdict_on_its_output(server: Any) -
     ],
 )
 def test_a_body_that_is_not_json_is_compared_as_it_was_recorded(
-    server: Any, base_body: dict[str, Any], candidate_body: dict[str, Any]
+    server: Any, record_run: Any, base_body: dict[str, Any], candidate_body: dict[str, Any]
 ) -> None:
-    record_run(server, "t1", [root_row(), charge_row("t1", base_body), refund_row()])
-    record_run(server, "t2", [root_row(), charge_row("t2", candidate_body), refund_row()])
+    record_run("t1", [root_row(), charge_row("t1", base_body), refund_row()])
+    record_run("t2", [root_row(), charge_row("t2", candidate_body), refund_row()])
 
     _, answer = diff(server, "t1", "t2")
     changes = [change for pairing in answer["diff"]["pairings"] for change in pairing["changes"]]
@@ -251,7 +232,7 @@ def test_a_body_that_is_not_json_is_compared_as_it_was_recorded(
     ]
 
 
-def test_a_run_larger_than_one_page_of_events_is_diffed_whole(server: Any) -> None:
+def test_a_run_larger_than_one_page_of_events_is_diffed_whole(server: Any, record_run: Any) -> None:
     def steps(last_output: str) -> list[Row]:
         children: list[Row] = [
             (f"{place}", "root", "function", "step", {}, {"status": "ok", "output": "done"})
@@ -267,8 +248,8 @@ def test_a_run_larger_than_one_page_of_events_is_diffed_whole(server: Any) -> No
         )
         return [("root", None, "workflow", "batch", {}, {"status": "ok"}), *children, last]
 
-    record_run(server, "t1", steps("done"))
-    record_run(server, "t2", steps("redone"))
+    record_run("t1", steps("done"))
+    record_run("t2", steps("redone"))
 
     _, answer = diff(server, "t1", "t2")
 
@@ -296,16 +277,18 @@ def test_a_request_that_does_not_name_two_runs_is_refused(server: Any, body: Any
 
 
 @pytest.mark.parametrize("missing_side", ["base", "candidate"])
-def test_a_run_the_server_does_not_hold_is_not_found(server: Any, missing_side: str) -> None:
-    record_run(server, "t1", ticket_run("t1"))
+def test_a_run_the_server_does_not_hold_is_not_found(
+    server: Any, record_run: Any, missing_side: str
+) -> None:
+    record_run("t1", ticket_run("t1"))
     sides = ("gone", "t1") if missing_side == "base" else ("t1", "gone")
 
     assert diff(server, *sides) == (404, {"error": "no run with id gone"})
 
 
-def test_a_run_with_no_root_is_refused(server: Any) -> None:
-    record_run(server, "t1", ticket_run("t1"))
-    record_run(server, "t2", [refund_row()])
+def test_a_run_with_no_root_is_refused(server: Any, record_run: Any) -> None:
+    record_run("t1", ticket_run("t1"))
+    record_run("t2", [refund_row()])
 
     assert diff(server, "t1", "t2") == (422, {"error": "run t2 has no root call"})
 
