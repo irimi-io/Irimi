@@ -29,14 +29,15 @@ The `irimi` command comes from the irimi command line, which is not published ye
 `pip install irimi` does not install it.
 
 A replay stops when it finds a client irimi cannot intercept, such as a database driver
-(psycopg, SQLAlchemy, redis and others) or an HTTP client irimi could not patch. It checks once
+(psycopg, SQLAlchemy, redis and others) or an HTTP client irimi could not patch, and only when the
+app loads it: one that is installed but never imported does not stop a replay. It checks once
 the workflow's module has been imported, and again whenever the workflow imports such a client
 later; writes a module makes while it is being imported happen before that first check. Probing
 for an optional driver inside the workflow, as `importlib.util.find_spec("redis")` does, also
 stops the replay. Label every write through a driver `@irimi.function(write=True)`, then allow it
 by name with `irimi replay <run id> --dangerously-allow-unpatched psycopg` or
 `irimi.init(dangerously_allow_unpatched=["psycopg"])`. Upgrade an HTTP client irimi could not
-patch, or allow it the same way if the app does not use it.
+patch, or allow it the same way if the workflow makes no calls through it.
 
 A replay also points every client that honours proxy settings (`HTTP_PROXY`, `HTTPS_PROXY` and
 `ALL_PROXY`), such as `urllib.request` or `curl`, at a proxy of irimi's own. A plain HTTP call it

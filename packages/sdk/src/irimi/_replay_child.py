@@ -13,7 +13,10 @@ from irimi._rebuilding import RebuildError, rebuild
 from irimi._replay_proxy import LiveCalls, catch_escaping_calls
 from irimi._replay_refusals import ReplayRefusal
 from irimi._sdk import SDK, STORE_URL_VARIABLE, flush
-from irimi._unpatched_clients import refuse_unallowed_clients
+from irimi._unpatched_clients import (
+    forget_libraries_only_irimi_loaded,
+    refuse_unallowed_clients,
+)
 from irimi._wire import JsonValue, StartEvent, field_names
 
 SCRIPT_MODULE = "__main__"
@@ -34,9 +37,11 @@ class WorkflowCall:
 def main(environment_variables: Mapping[str, str], working_directory: Path) -> int:
     try:
         live_calls = LiveCalls()
+        modules_loaded_before_patching = frozenset(sys.modules)
         recorded_run, replay = SDK.start_replay(
             environment_variables, working_directory, live_calls
         )
+        forget_libraries_only_irimi_loaded(replay, modules_loaded_before_patching)
         catch_escaping_calls(live_calls, replay, environment_variables[STORE_URL_VARIABLE])
         workflow_call = _prepare_workflow_call(recorded_run.root)
         refuse_unallowed_clients(replay, environment_variables, list(sys.modules))
