@@ -1,5 +1,3 @@
-import json
-
 from irimi._wire import (
     EVENTS_PATH,
     RUN_EVENTS_PATH,
@@ -19,7 +17,10 @@ from starlette.routing import Route
 
 from irimi_server.answers import JsonAnswer
 from irimi_server.assembly import RunTooDeepError
+from irimi_server.diff_routes import create_diff_routes
 from irimi_server.page_requests import (
+    EVENT_PAGE_SIZE_LIMIT,
+    LARGEST_EVENT_PAGE_LIMIT,
     InvalidPageRequestError,
     PageRequest,
     read_page_request,
@@ -28,11 +29,10 @@ from irimi_server.pages import InvalidCursorError, Page
 from irimi_server.reader_documents import write_refusal
 from irimi_server.reader_routes import create_reader_routes
 from irimi_server.storage import DEFAULT_PROJECT, NotHeldError, StorageEngine
+from irimi_server.strict_json import load_strict_json
 
 ACCEPTED_VERSIONS = (WIRE_VERSION,)
 DEFAULT_EVENT_PAGE_LIMIT = 500
-LARGEST_EVENT_PAGE_LIMIT = 1000
-EVENT_PAGE_SIZE_LIMIT = 8 * 1024 * 1024
 
 
 def create_app(storage: StorageEngine) -> Starlette:
@@ -58,6 +58,7 @@ def create_app(storage: StorageEngine) -> Starlette:
             Route(RUN_EVENTS_PATH, read_run_events, methods=["GET"]),
             Route("/{version}/events", refuse_unknown_version, methods=["POST"]),
             Route("/{version}/runs/{trace_id}/events", refuse_unknown_version, methods=["GET"]),
+            *create_diff_routes(storage),
             *create_reader_routes(storage),
         ],
         exception_handlers={
@@ -95,13 +96,9 @@ async def refuse_unknown_version(request: Request) -> JsonAnswer:
 
 
 def _store_batch(storage: StorageEngine, body: bytes) -> ParsedBatch:
-    parsed = parse_batch(json.loads(body, parse_constant=_refuse_number_that_is_not_json))
+    parsed = parse_batch(load_strict_json(body))
     storage.add_events(DEFAULT_PROJECT, parsed.batch.events)
     return parsed
-
-
-def _refuse_number_that_is_not_json(number: str) -> None:
-    raise ValueError(f"{number} is not JSON")
 
 
 def _read_event_page(

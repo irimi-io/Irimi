@@ -66,7 +66,9 @@ def create_reader_routes(storage: StorageEngine) -> list[Route]:
         Route(RUN_PATH, read_run, methods=["GET"]),
         Route(CALL_PATH, read_call, methods=["GET"]),
         Route(UNATTACHED_CALLS_PATH, list_unattached_calls, methods=["GET"]),
-        Route("/api/{version}/{rest:path}", refuse_unknown_reader_api_path, methods=["GET"]),
+        Route(
+            "/api/{version}/{rest:path}", refuse_unknown_reader_api_path, methods=["GET", "POST"]
+        ),
     ]
 
 

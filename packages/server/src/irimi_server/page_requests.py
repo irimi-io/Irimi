@@ -1,6 +1,9 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+LARGEST_EVENT_PAGE_LIMIT = 1000
+EVENT_PAGE_SIZE_LIMIT = 8 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class PageRequest:

@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -31,18 +31,29 @@ class Span:
         return None if self.start is None else self.start.parent_span_id
 
 
+NodeBuilder = Callable[[Span, tuple[Node, ...]], Node]
+
+
 def assemble_run(trace_id: str, events: Sequence[Event]) -> RunTree:
+    return _assemble(trace_id, events, _build_tree_node)
+
+
+def assemble_whole_run(trace_id: str, events: Sequence[Event]) -> RunTree:
+    return _assemble(trace_id, events, _build_whole_node)
+
+
+def _assemble(trace_id: str, events: Sequence[Event], build_node: NodeBuilder) -> RunTree:
     spans = _group_spans(events)
     children = _group_children(spans)
     placed: set[str] = set()
     root_span = _pick_root(spans)
-    root = None if root_span is None else _build_subtree(root_span, children, placed, 1)
+    root = None if root_span is None else _build_subtree(root_span, children, placed, 1, build_node)
     detached = [
-        _build_subtree(span, children, placed, 1)
+        _build_subtree(span, children, placed, 1, build_node)
         for span in spans.values()
         if span.span_id not in placed and _has_no_parent_in_the_run(span, spans)
     ]
-    looping = [_build_tree_node(span, ()) for span in spans.values() if span.span_id not in placed]
+    looping = [build_node(span, ()) for span in spans.values() if span.span_id not in placed]
     return RunTree(
         id=trace_id,
         conditions=read_conditions(
@@ -151,21 +162,29 @@ def _has_no_parent_in_the_run(span: Span, spans: Mapping[str, Span]) -> bool:
 
 
 def _build_subtree(
-    span: Span, children: Mapping[str, list[Span]], placed: set[str], depth: int
+    span: Span,
+    children: Mapping[str, list[Span]],
+    placed: set[str],
+    depth: int,
+    build_node: NodeBuilder,
 ) -> Node:
     if depth > DEEPEST_TREE:
         raise RunTooDeepError(f"nested more than {DEEPEST_TREE} calls deep")
     placed.add(span.span_id)
     child_nodes = tuple(
-        _build_subtree(child, children, placed, depth + 1)
+        _build_subtree(child, children, placed, depth + 1, build_node)
         for child in children.get(span.span_id, ())
         if child.span_id not in placed
     )
-    return _build_tree_node(span, child_nodes)
+    return build_node(span, child_nodes)
 
 
 def _build_tree_node(span: Span, children: tuple[Node, ...]) -> Node:
     return replace(_build_call(span), fields={}, events=(), children=children)
+
+
+def _build_whole_node(span: Span, children: tuple[Node, ...]) -> Node:
+    return replace(_build_call(span), events=(), children=children)
 
 
 def _build_call(span: Span) -> Node:
