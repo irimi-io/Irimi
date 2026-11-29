@@ -29,7 +29,8 @@ Early development: the rebuild is not released yet.
 ## Replay a run
 
 A replay runs a recorded run's workflow as the code is now, answers its calls from the recording,
-and records the result as a new run. Run it from the app's directory, with `IRIMI_SERVER_URL` set:
+and records the result as a new run. Run it from the app's directory. With `IRIMI_SERVER_URL` set it uses that server; without it, it
+reads the runs the app recorded to `.irimi` in that directory:
 
 ```sh
 irimi replay <run id>

@@ -309,8 +309,10 @@ def test_a_function_that_is_no_longer_a_workflow_is_refused_before_it_runs(
     assert not (tmp_path / "handled").exists()
 
 
-def test_replay_without_a_server_address_is_a_usage_error(run_irimi: Any) -> None:
-    replayed = run_irimi("", "replay", "some-run")
+def test_replay_without_a_server_address_or_local_runs_is_a_usage_error(
+    run_irimi: Any, tmp_path: Path
+) -> None:
+    replayed = run_irimi("", "replay", "some-run", cwd=tmp_path)
 
     assert replayed.returncode == 2
     assert "no server address" in replayed.stderr

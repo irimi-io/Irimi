@@ -47,13 +47,14 @@ If the user chose to install the library only, stop here and sum up what you ins
   processes a workflow starts, before any workflow runs. A replay imports a workflow's module
   rather than starting the app, so the best place is one that importing a workflow's module also
   runs, such as the package's `__init__.py`. Propose the place and ask.
-- Recordings go to an irimi server, at the URL in `IRIMI_SERVER_URL`. Without one nothing is
-  recorded and the app runs as before. Ask whether the user has a server. If not, `irimi server`
-  runs one locally at `http://localhost:7717`, which is enough to try irimi.
+- Recordings go to an irimi server when `IRIMI_SERVER_URL` names one. Without it, they are written
+  to `.irimi` in the directory the app runs from, and the `irimi` command run from that directory
+  reads them, so trying irimi on a developer's machine needs no server. Ask whether the user has a
+  server for the environments where the app is deployed.
 - Ask which environments should record (production, staging, a developer's machine) and what each
-  is called. Each deployment that records sets `IRIMI_SERVER_URL` and `IRIMI_ENVIRONMENT`, and
-  `IRIMI_API_KEY` when the server needs one; one that should not record leaves `IRIMI_SERVER_URL`
-  unset. Ask where the project keeps its environment settings (a `.env` file, settings modules,
+  is called. Each sets `IRIMI_ENVIRONMENT`, and `IRIMI_SERVER_URL` and `IRIMI_API_KEY` when it
+  sends to a server. In an environment that should not record, `irimi.init()` must not run: ask
+  how the project tells its environments apart, and propose calling it only where it should. Ask where the project keeps its environment settings (a `.env` file, settings modules,
   deployment manifests) before changing them. Do not hard-code a server URL or a key. If nothing
   in the project loads a `.env` file, do not add a loader; tell the user which variables to set.
 - irimi names each deployment by its git commit. If the app runs where there is no git checkout,
@@ -128,9 +129,8 @@ def load_customer(customer_id: str) -> Customer: ...
 ## 7. Check it works
 
 - Run the project's tests, and its linter and type checker if it has them.
-- Offer to record one run: start `irimi server`, run a marked workflow with
-  `IRIMI_SERVER_URL=http://localhost:7717`, then `irimi runs` lists the run and
-  `irimi runs <run id>` shows it. `irimi replay <run id> --diff` replays it and prints how the
+- Offer to record one run: run a marked workflow from the app's directory, then `irimi runs` lists
+  the run and `irimi runs <run id>` shows it. `irimi replay <run id> --diff` replays it and prints how the
   replay differs. A replay answers a call from the recording when its request is unchanged; an
   LLM call whose request changed is sent for real.
 
